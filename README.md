@@ -1,100 +1,84 @@
-# SQUELCH — Radio • Ads Not Included
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/banner-dark.png">
+  <img src="docs/banner.png" alt="Squelch. Radio. Ads not included.">
+</picture>
 
-A lightweight, installable PWA web radio player built with **Vanilla JS + Vite** and a single **Cloudflare Worker**, designed in a two-ink Swiss International Style / 1970s gig poster aesthetic. Zero ads, zero tracking, zero paid API keys, zero accounts.
+Squelch is a free web radio player. It shows the song that's playing, with its album art, and it has no ads of its own. You can use it at [squelch.prakhartri.me](https://squelch.prakhartri.me).
 
-## Architecture
+I made it because the free options I tried each got something wrong. myradioglobal has blurry station logos and doesn't show song names, even though the streams send them. Transistor works but is bare, and it sometimes breaks on song titles. TuneIn and Radio Garden pushed ads or a paid plan on me, and iHeart isn't available in my country.
 
-- **Frontend (`src/`, Cloudflare Pages)**: Vanilla JS + Vite + lazy-loaded `hls.js`. Fetches stations directly from Radio Browser (`all.api.radio-browser.info/json/servers` with randomized failover), looks up album art directly via the CORS-friendly iTunes Search API (`600x600`), samples a contrast-clamped accent ink per song, and applies a dynamic SVG `<feColorMatrix>` duotone filter + halftone overlay.
-- **Backend (`worker/`, Cloudflare Workers free tier)**:
-  - `GET /api/now-playing?url=...` — Opens the stream with `Icy-MetaData: 1`, skips `icy-metaint` audio bytes, reads **one** metadata block, aborts immediately, and caches for ~12s at the Cloudflare edge.
-  - `GET /api/stream?url=...` — Proxies `http://` audio streams over HTTPS so browsers don't block mixed content, verifying audio/playlist `Content-Type` headers.
-  - `GET /api/artwork?artist=...&title=...` — Fallback artwork lookup via Deezer → MusicBrainz + Cover Art Archive (cached 24h) when iTunes has no match.
-  - `GET /api/favicon?homepage=...` — Reads up to 64 KiB of a station's homepage to extract `apple-touch-icon` or `og:image` (cached 24h).
-  - **Anti-open-proxy security**: Enforces `ALLOWED_ORIGINS`, blocks private/internal IPs (IPv4/IPv6/loopback/link-local/cloud metadata/numeric obfuscations), restricts schemes and ports, and applies strict byte/time limits.
+> The name is a radio term. The squelch circuit is the part that mutes the hiss when there's no signal.
 
-## Local Development
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/strip-dark.png">
+  <img src="docs/strip.png" alt="Three Squelch screens: a song playing on an orange screen, another song on red, and an ad break on pink.">
+</picture>
+
+## What it does
+
+- Shows the title and artist of the song playing, fetches the album art, and colours the screen from it.
+- Tells you when it isn't a song. You get "Ad break", "Just talking", or "Dead air" when a stream drops, instead of a junk title.
+- Searches stations by name. You can filter by country, language, genre, codec and minimum bitrate, or look at trending, top voted and popular ones. "Near me" uses your location if you allow it. There's also a dial view for flicking through stations.
+- Keeps your saved stations, which you can export to a file and import again. It also logs the songs you heard this session, with buttons to look each one up on Spotify, YouTube Music or Apple Music.
+- Has a sleep timer (15 to 60 minutes), a data saver mode, lock screen controls, and a dark theme.
+- Lets you share a station as a link, or save a poster image of what's playing.
+- Installs as an app from your browser.
+- Has keyboard shortcuts on desktop: `Space` to play or pause, `M` to mute, `[` and `]` for the previous and next station, `F` to save a station, `/` to search, `D` for dark or light.
+
+There are no accounts and no analytics, your saved stations and history stay in your browser.
+
+## How it works
+
+Station data comes from [Radio Browser](https://www.radio-browser.info), a public, community-run database. The page asks one of their servers, and if that one is down it tries another. When you press play it also tells Radio Browser that the station was played, which is how they rank stations.
+
+Radio Browser doesn't have song titles. Radio streams carry the current title inside the audio, but a browser can't read it. So a small Cloudflare Worker opens the stream, reads one title, and closes it again. While something is playing, the page asks the Worker every 15 seconds, and the Worker remembers each answer for about 12 seconds so one popular station isn't hit over and over.
+
+Album art comes from the iTunes Search API first. If iTunes has no match, the Worker tries Deezer and then MusicBrainz with the Cover Art Archive. Station logos come from Radio Browser. Many are tiny, so Squelch asks for a bigger size where it can, and otherwise the Worker looks for a better icon on the station's website.
+
+Browsers also refuse to play `http://` audio on an `https://` page, so the Worker passes those streams through.
+
+To decide whether a title is a song, an ad or talk, Squelch checks for words like "news", "traffic" or "ad break" and a few patterns first. Titles that still look odd go to a small AI model, described at the end of this file.
+
+## Run it yourself
+
+You need Node.js.
 
 ```bash
-# 1. Install frontend and Worker dependencies
 npm install
 npm --prefix worker install
-
-# 2. Run unit tests (ICY parser, SSRF guard, mojibake/talk detection, deduping, contrast clamping)
-npm test
-
-# 3. Start the Cloudflare Worker locally on http://localhost:8787
-npm --prefix worker run dev
-
-# 4. In a second terminal, start the Vite frontend on http://localhost:5173
-npm run dev
+npm test                     # unit tests
+npm --prefix worker run dev  # the Worker, on localhost:8787
+npm run dev                  # the site, on localhost:5173 (run this in a second terminal)
 ```
 
-## Free Deployment (Cloudflare Workers + Cloudflare Pages)
+On Android with Termux the Worker's normal dev command doesn't run. Use `npm run worker:local` for the Worker and `npm run dev:termux` for the site.
 
-### Step 1: Deploy the Cloudflare Worker
+## Put your own copy online
 
-1. Create a free account at [dash.cloudflare.com](https://dash.cloudflare.com).
-2. Authenticate Wrangler locally:
-   ```bash
-   cd worker
-   npx wrangler login
-   ```
-3. Deploy the Worker:
-   ```bash
-   npm run deploy
-   ```
-4. Copy the deployed Worker URL printed by Wrangler (for example `https://squelch-radio-worker.<your-subdomain>.workers.dev`).
-5. Verify it responds:
-   ```bash
-   curl https://squelch-radio-worker.<your-subdomain>.workers.dev/api/health
-   # -> {"ok":true,"service":"squelch-radio-worker"}
-   ```
+This all fits in Cloudflare's free tier.
 
-### Step 2: Deploy the Frontend to Cloudflare Pages
+1. Deploy the Worker. Run `npx wrangler login` in the `worker` folder, then `npm run deploy`. Copy the Worker URL it prints. Opening `<that url>/api/health` should answer with `{"ok":true,...}`.
+2. Deploy the site to Cloudflare Pages. Connect this repo, pick the Vite preset, use `npm run build` as the build command and `dist` as the output folder. Add an environment variable called `VITE_WORKER_URL` and set it to your Worker URL.
+3. Tell the Worker which site may use it. In `worker/wrangler.toml`, set `ALLOWED_ORIGINS` to your Pages address (and `http://localhost:5173` if you still develop locally), then run `npm run deploy` in `worker` again.
 
-1. Push this repository to GitHub (or deploy directly via Wrangler).
-2. In the Cloudflare Dashboard, go to **Workers & Pages → Create → Pages → Connect to Git**.
-3. Configure the build:
-   - **Framework preset**: `Vite`
-   - **Build command**: `npm run build`
-   - **Build output directory**: `dist`
-4. Under **Environment variables (Production)**, add:
-   - `VITE_WORKER_URL` = `https://squelch-radio-worker.<your-subdomain>.workers.dev`
-5. Click **Save and Deploy** and note your Pages URL (e.g. `https://squelch-radio.pages.dev`).
+Without step 3 the Worker refuses requests from your site. That's on purpose, so nobody can use your Worker as a free proxy.
 
-### Step 3: Lock Down `ALLOWED_ORIGINS`
+## Settings
 
-1. Edit `worker/wrangler.toml` and set `ALLOWED_ORIGINS` to your exact Cloudflare Pages domain (plus `http://localhost:5173` if you still develop locally):
-   ```toml
-   ALLOWED_ORIGINS = "https://squelch-radio.pages.dev,http://localhost:5173"
-   ```
-2. Redeploy the Worker:
-   ```bash
-   npm --prefix worker run deploy
-   ```
+Most things you'd want to change are in `src/config.js`: how often it polls, the words that mark a title as talk or an ad, cache times, the colours it can pick, and the wording of "Ad break", "Just talking" and the rest. Timeouts and cache times for the Worker are in `worker/wrangler.toml`.
 
-## Tunable Settings
+## What doesn't work well
 
-All frontend knobs live in **`src/config.js`**:
-- `polling.intervalMs` (default `15000` ms) and failure backoff multipliers
-- `talkDetection.keywords` and `talkDetection.junkPatterns`
-- `cache.artworkTtlMs`, `cache.faviconTtlMs`, `cache.directoryFacetsTtlMs`
-- `palette.curatedInks`, `minLuminance`, `maxLuminance`, `minSaturation`
-- `audio.stallTimeoutMs`, `maxReconnectAttempts`, `dataSaverMaxBitrate`
-- `copy.*` (all poster microcopy states: `JUST TALKING`, `DEAD AIR`, `NO SIGNAL`, etc.)
+- Some stations send no song info at all, mostly public radio and some AAC or HLS streams. Squelch notices on the first check, stops asking, and just shows the station.
+- Telling a song from an ad or a show is a guess, and it gets it wrong sometimes.
+- Station data is only as good as Radio Browser's. Some stations in it are dead or labelled wrongly.
+- A few station logos block the colour picking. When that happens Squelch uses one of a set of ready-made colours.
+- Very long sessions on a station that goes through the Worker's `http://` relay can drop. The player reconnects on its own. Streams that are already `https://` don't touch the Worker.
 
-Worker cache TTLs and timeouts live in **`worker/wrangler.toml`** (`ICY_CACHE_TTL`, `ARTWORK_CACHE_TTL`, `FAVICON_CACHE_TTL`, `ICY_TIMEOUT_MS`).
+## Thanks
 
-## Known Limitations
+[Radio Browser](https://www.radio-browser.info) for the stations, the iTunes Search API, Deezer, MusicBrainz and the Cover Art Archive for album art, [hls.js](https://github.com/video-dev/hls.js) for HLS streams, and Cloudflare for hosting. The fonts are Anton, IBM Plex Sans and Noto Sans Devanagari. Squelch isn't affiliated with any of them.
 
-- **Stations without ICY or ID3 metadata**: Some broadcasters (especially public radio and certain AAC/HLS feeds) do not embed `icy-metaint` or HLS ID3 frames. The poller detects this on the first probe, stops polling that station to save Worker quota, and displays the clean station-only `ON AIR` poster view.
-- **Cloudflare Workers CPU/Subrequest limits on `/api/stream`**: Streaming audio through a Worker works well on the free plan because Cloudflare streams the response body without buffering, though very long uninterrupted multi-hour sessions on a proxied `http://` stream may occasionally reset and trigger the player's automatic reconnect. Direct `https://` streams bypass the Worker completely.
-- **CORS on album art color sampling**: iTunes (`mzstatic.com`) and Deezer CDNs generally serve CORS-compatible artwork, but occasional third-party station favicons omit `Access-Control-Allow-Origin`. When canvas sampling is blocked, the app seamlessly falls back to a deterministic ink from the curated Swiss palette.
-- **PWA Wake Alarm**: Web browsers suspend background tabs and closed PWAs, so the wake-to-station alarm requires the tab to remain open (for example on a bedside charger).
+MIT licensed. See [LICENSE](LICENSE).
 
-## Ideas for Next Steps
-
-- **Cloudflare KV or R2 station logo cache**: Persist upgraded station favicons across edge PoPs beyond the 24-hour Cache API TTL.
-- **Multi-station "Monitor Wall"**: Optional desktop grid showing live song titles across 4–6 pinned favourite stations.
-- **OPML / M3U import & export**: Interoperate directly with Android players like Transistor and AntennaPod.
-- **Keyboard-driven Quick Switcher (`Cmd/Ctrl+K`)**: Instant fuzzy jump across saved stations and recent history.
+> A small AI model (Cloudflare Workers AI, or Gemini Flash-Lite if you add a key) is asked about titles the word checks can't settle, to decide whether it's a song, an ad or talk. It only sees the stream's title text and the station's name and tags, and the answers are cached for a week so it's rarely called.
