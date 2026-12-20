@@ -5,7 +5,7 @@
 
 Squelch is a free web radio player. It shows the song that's playing, with its album art, and it has no ads of its own. You can use it at [squelch.prakhartri.me](https://squelch.prakhartri.me).
 
-I made it because the free options I tried each got something wrong. myradioglobal has blurry station logos and doesn't show song names, even though the streams send them. Transistor works but is bare, and it sometimes breaks on song titles. TuneIn and Radio Garden pushed ads or a paid plan on me, and iHeart isn't available in my country.
+I made it because the free options I tried each got something wrong. [myradioglobal](https://myradioglobal.com/) has blurry station logos and doesn't show song names, even though the streams send them. [Transistor](https://codeberg.org/y20k/transistor) works but is bare, and it sometimes breaks on song titles. [TuneIn](https://tunein.com/) and [Radio Garden](https://radio.garden/) pushed ads or a paid plan on me, and [iHeart](https://www.iheart.com/) isn't available in my country.
 
 > The name is a radio term. The squelch circuit is the part that mutes the hiss when there's no signal.
 
