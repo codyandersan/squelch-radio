@@ -1,0 +1,889 @@
+/**
+ * SQUELCH — Main Application Controller (Production)
+ */
+
+import './styles/main.css';
+import { CONFIG } from './config.js';
+import { readStorage, writeStorage } from './utils/storage.js';
+import { formatDisplayStationName } from './utils/textClean.js';
+import {
+  searchStations,
+  getStationByUuid,
+  findStationsNear,
+  pingStationClick,
+  getDirectoryFacets,
+} from './api/radioBrowser.js';
+import { createNowPlayingController } from './api/nowPlaying.js';
+import { resolveStationThumbnail } from './api/artwork.js';
+import { fetchAiStatus, clearAiCache } from './api/aiClassifier.js';
+import { createAudioPlayer } from './audio/player.js';
+import { sampleInkFromImageUrl, applyAccentInk, pickCuratedInk } from './ui/colorSampler.js';
+import { renderNowPlayingPoster, renderListenModal, exportShareCardPng } from './ui/nowPlayingView.js';
+import { renderBrowseView } from './ui/browseView.js';
+import { renderLibraryView, renderHistoryView, renderSettingsView } from './ui/drawers.js';
+import { ICONS } from './ui/icons.js';
+
+const appEl = document.getElementById('app');
+
+// Global broken/1x1 image swap helpers -> replace with crisp native Anton monogram
+window.__signalSwapThumbMonogram = (img) => {
+  if (!img || !img.parentElement) return;
+  const span = document.createElement('span');
+  span.className = 'thumb-monogram';
+  span.setAttribute('aria-hidden', 'true');
+  span.textContent = img.dataset.monogram || 'FM';
+  img.replaceWith(span);
+};
+
+window.__signalSwapPosterMonogram = (img) => {
+  if (!img || !img.parentElement) return;
+  const wrap = document.createElement('div');
+  wrap.className = 'poster-monogram';
+  wrap.setAttribute('aria-hidden', 'true');
+  const span = document.createElement('span');
+  span.textContent = img.dataset.monogram || 'FM';
+  wrap.appendChild(span);
+  img.replaceWith(wrap);
+};
+
+// Central reactive state
+const state = {
+  theme: readStorage('signal_theme_v1', 'light'),
+  dataSaver: readStorage('signal_data_saver_v1', false),
+  workerUrl: CONFIG.workerBaseUrl,
+  aiEnabled: readStorage('signal_ai_enabled_v1', true),
+  aiProvider: readStorage('signal_ai_provider_v1', 'auto'), // 'auto' | 'cloudflare' | 'gemini'
+  aiStatus: null,
+  accentHex: CONFIG.palette.defaultInk,
+  offline: !navigator.onLine,
+
+  activeTab: 'browse', // 'browse' | 'library' | 'history' | 'settings'
+  mobilePanel: 'poster', // 'poster' | 'panel'
+  browseMode: 'list', // 'list' | 'dial'
+  dialIndex: 0,
+  listenModal: null, // { query, label } | null
+
+  stations: readStorage('signal_last_stations_v1', []),
+  loadingStations: true,
+  stationsError: '',
+  facets: { countries: [], languages: [], tags: [], codecs: [] },
+  filters: {
+    name: '',
+    countrycode: '',
+    language: '',
+    tag: '',
+    codec: '',
+    bitrateMin: '',
+    preset: 'trending',
+    open: false,
+  },
+
+  favourites: readStorage('signal_favs_v1', []),
+  recent: readStorage('signal_recent_v1', []),
+  songHistory: readStorage('signal_song_history_v1', []),
+  knownTracks: {},
+  stationOverrides: readStorage('signal_overrides_v1', {}),
+  stats: readStorage('signal_stats_v1', {}),
+
+  player: {
+    status: 'idle',
+    errorDetail: '',
+    station: null,
+    volume: 0.85,
+    muted: false,
+    usingProxy: false,
+    sleepEndsAt: null,
+    sleepMinutes: null,
+  },
+  nowPlaying: null,
+  stationThumb: '',
+  toast: '',
+};
+
+let searchAbort = null;
+let toastTimer = null;
+
+function syncBrowserHistory({ push = false, stationUuid = null } = {}) {
+  try {
+    const u = new URL(window.location.href);
+    if (stationUuid) {
+      u.searchParams.set('station', stationUuid);
+    }
+    const navState = {
+      signalNav: true,
+      mobilePanel: state.mobilePanel,
+      activeTab: state.activeTab,
+    };
+    if (push) {
+      window.history.pushState(navState, '', u.toString());
+    } else {
+      window.history.replaceState(navState, '', u.toString());
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function showToast(msg) {
+  state.toast = msg;
+  renderToast();
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    state.toast = '';
+    renderToast();
+  }, 2600);
+}
+
+function renderToast() {
+  const el = document.getElementById('signal-toast');
+  if (!el) return;
+  el.textContent = state.toast;
+  el.classList.toggle('is-visible', Boolean(state.toast));
+}
+
+function applyTheme() {
+  document.documentElement.setAttribute('data-theme', state.theme);
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) metaTheme.setAttribute('content', '#000000');
+}
+
+function isFavourite(stationuuid) {
+  return Boolean(stationuuid && state.favourites.some((f) => f.stationuuid === stationuuid));
+}
+
+function findStationByUuidLocal(uuid) {
+  return (
+    state.stations.find((s) => s.stationuuid === uuid) ||
+    state.favourites.find((s) => s.stationuuid === uuid) ||
+    state.recent.find((s) => s.stationuuid === uuid) ||
+    null
+  );
+}
+
+function pushRecent(station) {
+  state.recent = [station, ...state.recent.filter((s) => s.stationuuid !== station.stationuuid)].slice(0, 25);
+  writeStorage('signal_recent_v1', state.recent);
+}
+
+async function retintFromVisual(imageUrl, seed) {
+  const hex = state.dataSaver
+    ? pickCuratedInk(seed)
+    : await sampleInkFromImageUrl(imageUrl, seed);
+  state.accentHex = hex;
+  applyAccentInk(hex);
+}
+
+async function refreshAiStatus() {
+  state.aiStatus = await fetchAiStatus(state.workerUrl);
+  render();
+}
+
+// Now-Playing metadata controller
+const nowPlayingCtrl = createNowPlayingController({
+  getWorkerUrl: () => state.workerUrl,
+  isDataSaver: () => state.dataSaver,
+  getStationOverride: () => 'auto',
+  getAiConfig: () => ({ enabled: state.aiEnabled, provider: state.aiProvider }),
+  onUpdate: async (meta) => {
+    state.nowPlaying = meta;
+
+    if (meta.kind === 'song' && meta.title) {
+      const display = meta.artist ? `${meta.artist} — ${meta.title}` : meta.title;
+      state.knownTracks[meta.stationuuid] = display;
+
+      const prev = state.songHistory[0];
+      if (!prev || prev.title !== meta.title || prev.artist !== meta.artist) {
+        state.songHistory = [
+          {
+            title: meta.title,
+            artist: meta.artist,
+            stationName: state.player.station?.name || '',
+            stationuuid: meta.stationuuid,
+            ts: Date.now(),
+          },
+          ...state.songHistory,
+        ].slice(0, 100);
+        writeStorage('signal_song_history_v1', state.songHistory);
+      }
+
+      player.updateMediaSession({
+        title: meta.title,
+        artist: meta.artist,
+        album: state.player.station?.name || 'SQUELCH',
+        artworkUrl: meta.artworkUrl || state.stationThumb,
+      });
+
+      await retintFromVisual(meta.artworkUrl || state.stationThumb, `${meta.artist}-${meta.title}`);
+    } else if (meta.kind === 'show') {
+      state.knownTracks[meta.stationuuid] = meta.title || state.player.station?.name || '';
+      player.updateMediaSession({
+        title: meta.title || state.player.station?.name || 'SQUELCH',
+        artist: meta.artist || 'Live show',
+        album: state.player.station?.name || 'SQUELCH',
+        artworkUrl: state.stationThumb,
+      });
+      await retintFromVisual(state.stationThumb, meta.title || state.player.station?.name || 'show');
+    } else if (meta.kind === 'ad') {
+      state.knownTracks[meta.stationuuid] = CONFIG.copy.adHeadline;
+      player.updateMediaSession({
+        title: CONFIG.copy.adHeadline,
+        artist: state.player.station?.name || 'SQUELCH',
+        album: 'Live radio',
+        artworkUrl: state.stationThumb,
+      });
+      await retintFromVisual(state.stationThumb, state.player.station?.name || 'ad');
+    } else if (meta.kind === 'talk') {
+      state.knownTracks[meta.stationuuid] = CONFIG.copy.talkHeadline;
+      player.updateMediaSession({
+        title: CONFIG.copy.talkHeadline,
+        artist: state.player.station?.name || 'SQUELCH',
+        album: 'Live radio',
+        artworkUrl: state.stationThumb,
+      });
+      await retintFromVisual(state.stationThumb, state.player.station?.name || 'talk');
+    } else if (meta.kind === 'live') {
+      if (meta.title) state.knownTracks[meta.stationuuid] = meta.title;
+      player.updateMediaSession({
+        title: meta.title || state.player.station?.name || 'SQUELCH',
+        artist: state.player.station?.name || 'Live radio',
+        album: 'SQUELCH',
+        artworkUrl: state.stationThumb,
+      });
+    }
+
+    render();
+  },
+});
+
+// Audio player engine
+const player = createAudioPlayer({
+  getWorkerUrl: () => state.workerUrl,
+  onStateChange: (pState) => {
+    const prevStatus = state.player.status;
+    state.player = pState;
+    state.stats = readStorage('signal_stats_v1', {});
+
+    if (pState.status === 'playing' && prevStatus !== 'playing' && pState.station) {
+      nowPlayingCtrl.start(pState.station);
+    } else if (pState.status === 'paused' || pState.status === 'idle' || pState.status === 'dead-air') {
+      nowPlayingCtrl.stop();
+    }
+
+    render();
+  },
+  onHlsMetadata: (rawTitle) => {
+    nowPlayingCtrl.pushHlsMetadata(rawTitle);
+  },
+  onPrevStation: () => stepStation(-1),
+  onNextStation: () => stepStation(1),
+});
+
+function playStation(station) {
+  if (!station) return;
+  const targetUuid = station.stationuuid;
+  state.nowPlaying = null;
+  state.stationThumb = '';
+  state.listenModal = null;
+  pushRecent(station);
+  pingStationClick(targetUuid);
+
+  const wasPanel = state.mobilePanel === 'panel';
+  state.mobilePanel = 'poster';
+  syncBrowserHistory({ push: wasPanel, stationUuid: targetUuid });
+
+  // Start audio synchronously inside the user gesture BEFORE any async awaits
+  player.play(station);
+  render();
+
+  resolveStationThumbnail(station, {
+    workerBaseUrl: state.workerUrl,
+    dataSaver: state.dataSaver,
+    accentHex: state.accentHex,
+  })
+    .then(async (thumb) => {
+      if (state.player.station?.stationuuid !== targetUuid) return;
+      state.stationThumb = thumb;
+      await retintFromVisual(thumb, station.name);
+      if (state.player.station?.stationuuid !== targetUuid) return;
+      player.updateMediaSession({
+        title: state.nowPlaying?.kind === 'song' ? state.nowPlaying.title : station.name,
+        artist:
+          state.nowPlaying?.kind === 'song'
+            ? state.nowPlaying.artist
+            : [station.countrycode, station.codec].filter(Boolean).join(' · ') || 'Live radio',
+        album: 'SQUELCH',
+        artworkUrl: (state.nowPlaying?.kind === 'song' && state.nowPlaying.artworkUrl) || thumb,
+      });
+      render();
+    })
+    .catch(() => {});
+}
+
+function stepStation(delta) {
+  const list = state.stations.length ? state.stations : state.favourites;
+  if (!list.length) return;
+  const idx = list.findIndex((s) => s.stationuuid === state.player.station?.stationuuid);
+  const nextIdx = idx === -1 ? 0 : (idx + delta + list.length) % list.length;
+  state.dialIndex = nextIdx;
+  playStation(list[nextIdx]);
+}
+
+async function loadStations() {
+  if (searchAbort) searchAbort.abort();
+  searchAbort = new AbortController();
+
+  state.loadingStations = true;
+  state.stationsError = '';
+  render();
+
+  try {
+    const f = state.filters;
+    if (f.preset === 'near') {
+      const pos = await new Promise((resolve, reject) => {
+        if (!navigator.geolocation) return reject(new Error('Geolocation is unavailable in this browser.'));
+        navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 8000 });
+      });
+      state.stations = await findStationsNear(pos.coords.latitude, pos.coords.longitude, {
+        countrycode: f.countrycode,
+        signal: searchAbort.signal,
+        dataSaver: state.dataSaver,
+      });
+    } else {
+      const orderMap = {
+        trending: 'clicktrend',
+        topvote: 'votes',
+        popular: 'clickcount',
+      };
+      state.stations = await searchStations(
+        {
+          name: f.name,
+          countrycode: f.countrycode,
+          language: f.language,
+          tag: f.tag,
+          codec: f.codec,
+          bitrateMin: f.bitrateMin,
+          order: orderMap[f.preset] || 'clickcount',
+        },
+        { signal: searchAbort.signal, dataSaver: state.dataSaver },
+      );
+    }
+    if (state.stations.length > 0) writeStorage('signal_last_stations_v1', state.stations.slice(0, 40));
+    state.dialIndex = 0;
+  } catch (err) {
+    if (err?.name === 'AbortError') return;
+    state.stationsError = err?.message || 'Could not reach Radio Browser servers.';
+  } finally {
+    state.loadingStations = false;
+    render();
+  }
+}
+
+function renderRightPanel() {
+  switch (state.activeTab) {
+    case 'library':
+      return renderLibraryView(state);
+    case 'history':
+      return renderHistoryView(state);
+    case 'settings':
+      return renderSettingsView(state);
+    case 'browse':
+    default:
+      return renderBrowseView(state);
+  }
+}
+
+function render() {
+  const posterHtml = renderNowPlayingPoster({
+    player: state.player,
+    nowPlaying: state.nowPlaying,
+    stationThumb: state.stationThumb,
+    isFavourite: isFavourite(state.player.station?.stationuuid),
+    offline: state.offline,
+    accentHex: state.accentHex,
+  });
+
+  const panelHtml = renderRightPanel();
+
+  appEl.innerHTML = `
+    <div class="swiss-shell" data-mobile-panel="${state.mobilePanel}">
+      <div class="col-poster">
+        ${posterHtml}
+      </div>
+
+      <div class="col-directory">
+        <header class="masthead">
+          <div class="masthead-brand">
+            <span class="brand-mark">SQUELCH</span>
+            <span class="brand-sub">Radio • Ads Not Included</span>
+          </div>
+          <div class="masthead-actions">
+            ${state.dataSaver ? `<span class="badge-mini">Data saver</span>` : ''}
+            <button class="btn-icon-bare" data-action="toggle-theme" aria-label="Toggle dark mode" title="Toggle dark mode (D)">
+              ${ICONS.theme}
+            </button>
+          </div>
+        </header>
+
+        <nav class="tab-bar" role="tablist" aria-label="Sections">
+          <button class="tab-btn ${state.activeTab === 'browse' ? 'is-active' : ''}" role="tab" aria-selected="${state.activeTab === 'browse'}" data-action="set-tab" data-tab="browse">
+            Directory
+          </button>
+          <button class="tab-btn ${state.activeTab === 'library' ? 'is-active' : ''}" role="tab" aria-selected="${state.activeTab === 'library'}" data-action="set-tab" data-tab="library">
+            Saved (${state.favourites.length})
+          </button>
+          <button class="tab-btn ${state.activeTab === 'history' ? 'is-active' : ''}" role="tab" aria-selected="${state.activeTab === 'history'}" data-action="set-tab" data-tab="history">
+            Log
+          </button>
+          <button class="tab-btn ${state.activeTab === 'settings' ? 'is-active' : ''}" role="tab" aria-selected="${state.activeTab === 'settings'}" data-action="set-tab" data-tab="settings">
+            Tools
+          </button>
+        </nav>
+
+        <main class="panel-body">
+          ${panelHtml}
+        </main>
+      </div>
+
+      <nav class="mobile-dock" aria-label="Mobile view switch">
+        <button class="dock-btn ${state.mobilePanel === 'poster' ? 'is-active' : ''}" data-action="mobile-panel" data-panel="poster">
+          Now playing
+        </button>
+        <button class="dock-btn ${state.mobilePanel === 'panel' ? 'is-active' : ''}" data-action="mobile-panel" data-panel="panel">
+          Stations &amp; tools
+        </button>
+      </nav>
+    </div>
+    ${renderListenModal(state.listenModal)}
+    <div id="signal-toast" class="signal-toast ${state.toast ? 'is-visible' : ''}" role="status" aria-live="polite">${state.toast}</div>
+  `;
+}
+
+// Android / Browser Back button SPA navigation
+window.addEventListener('popstate', (e) => {
+  if (state.listenModal) {
+    state.listenModal = null;
+    render();
+    return;
+  }
+  const nav = e.state;
+  if (nav && nav.signalNav) {
+    state.mobilePanel = nav.mobilePanel || 'poster';
+    state.activeTab = nav.activeTab || 'browse';
+    render();
+  }
+});
+
+// Event delegation
+appEl.addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-action]');
+  if (!btn) return;
+  const action = btn.dataset.action;
+
+  switch (action) {
+    case 'toggle-play':
+      player.togglePlay();
+      break;
+    case 'retry-play':
+      player.retry();
+      break;
+    case 'prev-station':
+      stepStation(-1);
+      break;
+    case 'next-station':
+      stepStation(1);
+      break;
+    case 'toggle-mute':
+      player.toggleMute();
+      break;
+    case 'toggle-fav': {
+      const s = state.player.station;
+      if (!s) return;
+      if (isFavourite(s.stationuuid)) {
+        state.favourites = state.favourites.filter((f) => f.stationuuid !== s.stationuuid);
+        showToast('Removed from Saved.');
+      } else {
+        state.favourites = [s, ...state.favourites];
+        showToast('Saved to Favourites.');
+      }
+      writeStorage('signal_favs_v1', state.favourites);
+      render();
+      break;
+    }
+    case 'share-station': {
+      const s = state.player.station;
+      if (!s) return;
+      const shareUrl = `${window.location.origin}${window.location.pathname}?station=${encodeURIComponent(s.stationuuid)}`;
+      const npText =
+        state.nowPlaying?.kind === 'song'
+          ? `${state.nowPlaying.artist} — ${state.nowPlaying.title} on ${s.name}`
+          : `Listening to ${s.name}`;
+      if (navigator.share) {
+        try {
+          await navigator.share({ title: 'SQUELCH', text: npText, url: shareUrl });
+          return;
+        } catch {
+          // User cancelled or unsupported -> fall back to clipboard
+        }
+      }
+      try {
+        await navigator.clipboard.writeText(`${npText}\n${shareUrl}`);
+        showToast('Copied station link.');
+      } catch {
+        showToast(shareUrl);
+      }
+      break;
+    }
+    case 'open-listen-modal': {
+      state.listenModal = {
+        query: btn.dataset.query || '',
+        label: btn.dataset.label || btn.dataset.query || '',
+      };
+      render();
+      break;
+    }
+    case 'close-listen-modal': {
+      if (btn.classList.contains('modal-backdrop') && e.target !== btn) break;
+      state.listenModal = null;
+      render();
+      break;
+    }
+    case 'export-poster-card': {
+      const s = state.player.station;
+      const np = state.nowPlaying;
+      const headline =
+        np?.kind === 'song'
+          ? np.title
+          : np?.kind === 'ad'
+            ? CONFIG.copy.adHeadline
+            : np?.kind === 'talk'
+              ? CONFIG.copy.talkHeadline
+              : s?.name || 'SQUELCH';
+      const subline =
+        np?.kind === 'song'
+          ? np.artist
+          : np?.kind === 'ad'
+            ? CONFIG.copy.adSubline
+            : s?.name || 'Radio • Ads Not Included';
+      const dataUrl = exportShareCardPng({
+        headline,
+        subline,
+        stationName: s?.name || 'SQUELCH',
+        metaLine: [s?.countrycode, s?.codec, s?.bitrate ? `${s.bitrate} kbps` : null].filter(Boolean).join(' · '),
+        accentHex: state.accentHex,
+      });
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `squelch-poster-${Date.now()}.png`;
+      a.click();
+      showToast('Poster PNG saved.');
+      break;
+    }
+    case 'play-station': {
+      const station = findStationByUuidLocal(btn.dataset.uuid);
+      if (station) playStation(station);
+      break;
+    }
+    case 'set-preset': {
+      const targetPreset = btn.dataset.preset;
+      if (state.filters.preset === targetPreset && state.stations.length > 0 && !state.stationsError) {
+        break;
+      }
+      state.filters.preset = targetPreset;
+      loadStations();
+      break;
+    }
+    case 'toggle-browse-mode':
+      state.browseMode = state.browseMode === 'dial' ? 'list' : 'dial';
+      state.stationsError = '';
+      render();
+      break;
+    case 'dismiss-error':
+      state.stationsError = '';
+      render();
+      break;
+    case 'clear-filters':
+      state.filters = {
+        name: '',
+        countrycode: '',
+        language: '',
+        tag: '',
+        codec: '',
+        bitrateMin: '',
+        preset: 'trending',
+        open: true,
+      };
+      loadStations();
+      break;
+    case 'reload-stations':
+      loadStations();
+      break;
+    case 'set-tab': {
+      const nextTab = btn.dataset.tab;
+      if (state.activeTab === nextTab) break;
+      state.activeTab = nextTab;
+      syncBrowserHistory({ push: true });
+      if (nextTab === 'settings') refreshAiStatus();
+      render();
+      break;
+    }
+    case 'mobile-panel': {
+      const nextPanel = btn.dataset.panel;
+      if (state.mobilePanel === nextPanel) break;
+      state.mobilePanel = nextPanel;
+      syncBrowserHistory({ push: true });
+      render();
+      break;
+    }
+    case 'toggle-theme':
+      state.theme = state.theme === 'dark' ? 'light' : 'dark';
+      writeStorage('signal_theme_v1', state.theme);
+      applyTheme();
+      render();
+      break;
+    case 'toggle-data-saver':
+      state.dataSaver = !state.dataSaver;
+      writeStorage('signal_data_saver_v1', state.dataSaver);
+      showToast(state.dataSaver ? 'Data saver on.' : 'Data saver off.');
+      render();
+      break;
+    case 'toggle-ai':
+      state.aiEnabled = !state.aiEnabled;
+      writeStorage('signal_ai_enabled_v1', state.aiEnabled);
+      showToast(state.aiEnabled ? 'AI metadata assist on.' : 'AI metadata assist off.');
+      if (state.aiEnabled) nowPlayingCtrl.reclassify();
+      render();
+      break;
+    case 'set-ai-provider': {
+      const nextProvider = btn.dataset.provider || 'auto';
+      if (state.aiProvider === nextProvider) break;
+      state.aiProvider = nextProvider;
+      writeStorage('signal_ai_provider_v1', nextProvider);
+      showToast(`AI provider: ${nextProvider}.`);
+      if (state.aiEnabled) nowPlayingCtrl.reclassify();
+      render();
+      break;
+    }
+    case 'refresh-ai-status':
+      showToast('Checking AI APIs...');
+      refreshAiStatus();
+      break;
+    case 'clear-ai-cache':
+      clearAiCache();
+      showToast('AI cache cleared.');
+      render();
+      break;
+    case 'set-sleep': {
+      const mins = Number(btn.dataset.mins);
+      player.setSleepTimer(mins);
+      showToast(mins > 0 ? `Sleep timer: ${mins} min.` : 'Sleep timer cancelled.');
+      break;
+    }
+    case 'export-favs': {
+      const blob = new Blob([JSON.stringify(state.favourites, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `squelch-favourites-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Favourites exported.');
+      break;
+    }
+    case 'clear-recent':
+      state.recent = [];
+      writeStorage('signal_recent_v1', []);
+      render();
+      break;
+    case 'clear-history':
+      state.songHistory = [];
+      writeStorage('signal_song_history_v1', []);
+      render();
+      break;
+    default:
+      break;
+  }
+});
+
+appEl.addEventListener('submit', (e) => {
+  const form = e.target.closest('form[data-action]');
+  if (!form) return;
+  e.preventDefault();
+
+  if (form.dataset.action === 'search-submit') {
+    const q = new FormData(form).get('q') || '';
+    state.filters.name = String(q).trim();
+    if (state.filters.preset === 'near') state.filters.preset = 'popular';
+    loadStations();
+  }
+});
+
+appEl.addEventListener('change', async (e) => {
+  const el = e.target;
+
+  if (el.dataset.filter) {
+    state.filters[el.dataset.filter] = el.value;
+    state.filters.open = true;
+    loadStations();
+    return;
+  }
+
+  if (el.dataset.action === 'import-favs' && el.files?.[0]) {
+    try {
+      const text = await el.files[0].text();
+      const parsed = JSON.parse(text);
+      if (!Array.isArray(parsed)) throw new Error('Expected a JSON array of stations.');
+      const valid = parsed.filter((s) => s && s.stationuuid && s.url_resolved);
+      const merged = [...state.favourites];
+      for (const s of valid) {
+        if (!merged.some((m) => m.stationuuid === s.stationuuid)) merged.push(s);
+      }
+      state.favourites = merged;
+      writeStorage('signal_favs_v1', merged);
+      showToast(`Imported ${valid.length} stations.`);
+      render();
+    } catch {
+      showToast('Invalid favourites JSON file.');
+    }
+  }
+});
+
+function updateDialDomInPlace(idx) {
+  const station = state.stations[idx];
+  const max = Math.max(1, state.stations.length - 1);
+  const pct = state.stations.length > 1 ? (idx / max) * 100 : 0;
+
+  const needle = document.getElementById('dial-needle');
+  if (needle) needle.style.left = `${pct}%`;
+
+  const freqEl = document.getElementById('dial-freq');
+  if (freqEl) freqEl.textContent = station ? `${(88.1 + idx * 0.5).toFixed(1)} MHz` : '---.- MHz';
+
+  const metaEl = document.getElementById('dial-meta');
+  if (metaEl && station) {
+    metaEl.textContent = `${station.countrycode || 'Intl'} · ${station.codec || 'Audio'}${station.bitrate ? ` ${station.bitrate}k` : ''}`;
+  }
+
+  const nameEl = document.getElementById('dial-station-name');
+  if (nameEl && station) nameEl.textContent = formatDisplayStationName(station.name);
+
+  const tagsEl = document.getElementById('dial-station-tags');
+  if (tagsEl && station) {
+    tagsEl.textContent = (station.tags || []).slice(0, 4).join(' / ') || 'Live radio';
+  }
+
+  const tuneBtn = document.getElementById('dial-tune-btn');
+  if (tuneBtn && station) tuneBtn.dataset.uuid = station.stationuuid;
+}
+
+appEl.addEventListener('input', (e) => {
+  const el = e.target;
+  if (el.dataset.action === 'set-volume') {
+    player.setVolume(Number(el.value));
+  } else if (el.dataset.action === 'scrub-dial') {
+    const idx = Math.round(Number(el.value));
+    state.dialIndex = idx;
+    updateDialDomInPlace(idx);
+  }
+});
+
+// Desktop keyboard shortcuts
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && state.listenModal) {
+    state.listenModal = null;
+    render();
+    return;
+  }
+
+  const tag = document.activeElement?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+  if (e.code === 'Space') {
+    e.preventDefault();
+    player.togglePlay();
+  } else if (e.key === 'm' || e.key === 'M') {
+    player.toggleMute();
+  } else if (e.key === '[') {
+    stepStation(-1);
+  } else if (e.key === ']') {
+    stepStation(1);
+  } else if (e.key === 'f' || e.key === 'F') {
+    const s = state.player.station;
+    if (s) {
+      if (isFavourite(s.stationuuid)) {
+        state.favourites = state.favourites.filter((f) => f.stationuuid !== s.stationuuid);
+      } else {
+        state.favourites = [s, ...state.favourites];
+      }
+      writeStorage('signal_favs_v1', state.favourites);
+      render();
+    }
+  } else if (e.key === '/') {
+    e.preventDefault();
+    state.activeTab = 'browse';
+    state.mobilePanel = 'panel';
+    syncBrowserHistory({ push: true });
+    render();
+    document.getElementById('station-search-input')?.focus();
+  } else if (e.key === 'd' || e.key === 'D') {
+    state.theme = state.theme === 'dark' ? 'light' : 'dark';
+    writeStorage('signal_theme_v1', state.theme);
+    applyTheme();
+    render();
+  }
+});
+
+// Online/offline listeners
+window.addEventListener('online', () => {
+  state.offline = false;
+  showToast('Back online.');
+  render();
+});
+window.addEventListener('offline', () => {
+  state.offline = true;
+  render();
+});
+
+// Bootstrap
+async function boot() {
+  applyTheme();
+  applyAccentInk(state.accentHex);
+  syncBrowserHistory({ push: false });
+  render();
+
+  if ('serviceWorker' in navigator) {
+    if (['localhost', '127.0.0.1'].includes(window.location.hostname)) {
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((rs) => rs.forEach((r) => r.unregister()))
+        .catch(() => {});
+    } else {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+  }
+
+  // Probe AI API availability in background
+  refreshAiStatus().catch(() => {});
+
+  // Load directory facets in background
+  getDirectoryFacets()
+    .then((facets) => {
+      state.facets = facets;
+      render();
+    })
+    .catch(() => {});
+
+  // Handle deep-linked station (?station=<uuid>)
+  const params = new URLSearchParams(window.location.search);
+  const deepUuid = params.get('station');
+  if (deepUuid) {
+    getStationByUuid(deepUuid)
+      .then((station) => {
+        if (station) playStation(station);
+      })
+      .catch(() => {});
+  }
+
+  await loadStations();
+}
+
+boot();

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="192" height="192">
+  <rect width="64" height="64" fill="#000000"/>
+  <rect x="4" y="4" width="56" height="56" fill="#46ABA0"/>
+  <!-- Swiss radio dial ticks -->
+  <rect x="8" y="8" width="2" height="6" fill="#000000"/>
+  <rect x="13" y="8" width="2" height="3" fill="#000000"/>
+  <rect x="54" y="50" width="2" height="6" fill="#000000"/>
+  <rect x="49" y="53" width="2" height="3" fill="#000000"/>
+  <!-- Hard 1970s gig-poster stepped 3D shadow for geometric S -->
+  <g transform="translate(4, 4)" fill="#000000">
+    <path d="M14 11 H46 V19 H23 V26 H46 V49 H14 V41 H37 V34 H14 Z"/>
+  </g>
+  <g transform="translate(2, 2)" fill="#000000">
+    <path d="M14 11 H46 V19 H23 V26 H46 V49 H14 V41 H37 V34 H14 Z"/>
+  </g>
+  <!-- Crisp off-white geometric S with hard black keyline -->
+  <path d="M14 11 H46 V19 H23 V26 H46 V49 H14 V41 H37 V34 H14 Z" fill="#F5F5F5" stroke="#000000" stroke-width="2" stroke-linejoin="miter"/>
+  <!-- Squelch threshold gate bar -->
+  <rect x="8" y="29" width="4" height="2" fill="#000000"/>
+  <rect x="52" y="29" width="4" height="2" fill="#000000"/>
+</svg>

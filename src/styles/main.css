@@ -1,0 +1,1679 @@
+/* ==========================================================================
+   SQUELCH — Swiss International Style + 1970s Two-Ink Gig Poster CSS
+   Rules:
+   - Neutral pure white/off-white (#F5F5F5) & true black (#000000). Zero beige/cream.
+   - Dark mode is genuinely #000000, not dark grey.
+   - One dynamic accent ink (--accent), retinting the Now Playing poster & duotone.
+   - Hard edges everywhere: 0px border-radius, zero soft shadows, zero blur/glass.
+   - Mobile-first -> genuine asymmetric Swiss poster grid on desktop (>= 900px).
+   ========================================================================== */
+
+:root {
+  --bg: #f5f5f5;
+  --ink: #000000;
+  --accent: #46aba0;
+  --accent-rgb: 70, 171, 160;
+  --poster-paper: #f5f5f5;
+  --poster-black: #000000;
+  --rule: 3px solid var(--ink);
+  --rule-heavy: 4px solid var(--ink);
+  --font-display: 'Anton', 'Noto Sans Devanagari', Impact, 'Arial Narrow', sans-serif;
+  --font-body: 'IBM Plex Sans', 'Noto Sans Devanagari', 'Helvetica Neue', Arial, sans-serif;
+}
+
+[data-theme='dark'] {
+  --bg: #000000;
+  --ink: #f5f5f5;
+  --rule: 3px solid var(--ink);
+  --rule-heavy: 4px solid var(--ink);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  border-radius: 0 !important;
+  box-shadow: none;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 1.35;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+.svg-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.icon {
+  width: 20px;
+  height: 20px;
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   SHELL LAYOUT (Mobile-first -> Genuine Asymmetric Swiss Grid on Desktop)
+   ========================================================================== */
+
+.swiss-shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 56px; /* space for mobile bottom dock */
+}
+
+.col-poster {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100dvh - 56px);
+  background: var(--accent);
+  color: var(--poster-black);
+}
+
+.col-directory {
+  display: none;
+  flex-direction: column;
+  min-height: calc(100dvh - 56px);
+  background: var(--bg);
+}
+
+.swiss-shell[data-mobile-panel='panel'] .col-poster {
+  display: none;
+}
+
+.swiss-shell[data-mobile-panel='panel'] .col-directory {
+  display: flex;
+}
+
+.mobile-dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 56px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: var(--bg);
+  border-top: var(--rule-heavy);
+  z-index: 40;
+}
+
+.dock-btn {
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  border-right: var(--rule);
+  color: var(--ink);
+  background: var(--bg);
+}
+
+.dock-btn:last-child {
+  border-right: none;
+}
+
+.dock-btn.is-active {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+/* Genuine Desktop Swiss Poster Grid (>= 900px) */
+@media (min-width: 900px) {
+  .swiss-shell {
+    display: grid;
+    grid-template-columns: minmax(400px, 46%) 1fr;
+    padding-bottom: 0;
+    min-height: 100vh;
+  }
+
+  .col-poster,
+  .swiss-shell[data-mobile-panel='panel'] .col-poster {
+    display: flex;
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    border-right: var(--rule-heavy);
+    overflow: hidden;
+  }
+
+  .col-directory,
+  .swiss-shell[data-mobile-panel='panel'] .col-directory {
+    display: flex;
+    min-height: 100vh;
+  }
+
+  .mobile-dock {
+    display: none;
+  }
+}
+
+/* ==========================================================================
+   NOW PLAYING — 1970s GIG POSTER HERO
+   ========================================================================== */
+
+.poster-stage {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 100%;
+  background: var(--accent);
+  color: var(--poster-black);
+  border: 6px solid var(--poster-black);
+}
+
+.poster-top-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 4px solid var(--poster-black);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+  background: var(--accent);
+}
+
+.poster-badge {
+  display: inline-block;
+  padding: 3px 8px;
+  background: var(--poster-black);
+  color: var(--poster-paper);
+  flex-shrink: 0;
+}
+
+.poster-badge.is-live::before {
+  content: '■ ';
+  color: var(--accent);
+}
+
+.poster-strip-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.poster-sleep-pill {
+  border: 2px solid var(--poster-black);
+  padding: 1px 6px;
+  background: var(--poster-paper);
+  color: var(--poster-black);
+}
+
+/* Full-bleed duotone cover frame */
+.poster-frame {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 300px;
+  background: var(--accent);
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+  border-bottom: 4px solid var(--poster-black);
+}
+
+.poster-art-wrap {
+  position: absolute;
+  inset: 0;
+  background: var(--accent);
+}
+
+.poster-art {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  filter: url(#signal-duotone);
+}
+
+.poster-art-empty {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  font-family: var(--font-display);
+  font-size: clamp(120px, 28vw, 220px);
+  color: var(--poster-black);
+  opacity: 0.18;
+  user-select: none;
+}
+
+/* Subtle screenprint halftone dot overlay */
+.poster-halftone {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(rgba(0, 0, 0, 0.22) 1px, transparent 1px);
+  background-size: 4px 4px;
+  opacity: 0.45;
+  mix-blend-mode: multiply;
+}
+
+/* Massive condensed grotesque headline with hard black 3D offset extrusion */
+.poster-headline-overlay {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  padding: 20px 16px 18px;
+  pointer-events: none;
+}
+
+.poster-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 400;
+  text-transform: uppercase;
+  line-height: 0.92;
+  letter-spacing: 0.01em;
+  color: var(--poster-paper);
+  -webkit-text-stroke: 1.5px var(--poster-black);
+  mix-blend-mode: normal;
+  word-break: break-word;
+  /* Hard 1970s gig poster stepped 3D offset extrusion */
+  text-shadow:
+    1px 1px 0 #000000,
+    2px 2px 0 #000000,
+    3px 3px 0 #000000,
+    4px 4px 0 #000000,
+    5px 5px 0 #000000,
+    6px 6px 0 #000000,
+    7px 7px 0 #000000,
+    8px 8px 0 #000000;
+}
+
+.poster-title--xl {
+  font-size: clamp(3.6rem, 11vw, 6.2rem);
+}
+
+.poster-title--lg {
+  font-size: clamp(2.8rem, 8.5vw, 4.7rem);
+}
+
+.poster-title--md {
+  font-size: clamp(2.1rem, 6.2vw, 3.4rem);
+}
+
+.poster-title--sm {
+  font-size: clamp(1.65rem, 4.8vw, 2.5rem);
+}
+
+/* Fine-print Swiss colophon block */
+.poster-colophon {
+  background: var(--accent);
+  color: var(--poster-black);
+  border-bottom: 4px solid var(--poster-black);
+}
+
+.poster-artist-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 2px solid var(--poster-black);
+}
+
+.poster-artist {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.poster-track-links {
+  display: flex;
+  gap: 6px;
+}
+
+.poster-track-links a {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-decoration: none;
+  padding: 3px 7px;
+  border: 2px solid var(--poster-black);
+  background: var(--poster-paper);
+  color: var(--poster-black);
+}
+
+.poster-track-links a:hover {
+  background: var(--poster-black);
+  color: var(--poster-paper);
+}
+
+.poster-fineprint {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.fineprint-cell {
+  padding: 8px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+}
+
+.fineprint-cell:first-child {
+  border-right: 2px solid var(--poster-black);
+}
+
+.fineprint-label {
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  font-size: 9px;
+  opacity: 0.8;
+}
+
+.fineprint-val {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Transport bar — big, obvious, thumb-friendly */
+.transport-bar {
+  display: flex;
+  align-items: stretch;
+  background: var(--poster-black);
+  color: var(--poster-paper);
+  min-height: 60px;
+}
+
+.btn-transport {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 16px;
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: 0.1em;
+  color: var(--poster-paper);
+  border-right: 2px solid #2b2b2b;
+  min-height: 60px;
+}
+
+.btn-transport--primary {
+  background: var(--poster-paper);
+  color: var(--poster-black);
+  min-width: 124px;
+  font-family: var(--font-display);
+  font-size: 20px;
+  letter-spacing: 0.06em;
+}
+
+.btn-transport--primary:hover:not(:disabled) {
+  background: var(--accent);
+}
+
+.btn-transport--icon {
+  min-width: 52px;
+  padding: 0 12px;
+}
+
+.btn-transport--icon:hover:not(:disabled),
+.btn-transport--icon.is-active {
+  background: var(--accent);
+  color: var(--poster-black);
+}
+
+.volume-block {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px;
+}
+
+.volume-slider {
+  width: 74px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+@media (max-width: 480px) {
+  .volume-slider {
+    display: none;
+  }
+}
+
+/* ==========================================================================
+   RIGHT COLUMN: MASTHEAD, TABS & SWISS DIRECTORY LIST
+   ========================================================================== */
+
+.masthead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: var(--rule-heavy);
+}
+
+.masthead-brand {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.brand-mark {
+  font-family: var(--font-display);
+  font-size: 32px;
+  line-height: 1;
+  letter-spacing: 0.03em;
+}
+
+.brand-sub {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  opacity: 0.8;
+}
+
+.masthead-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.badge-mini {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 3px 6px;
+  background: var(--accent);
+  color: #000000;
+  border: 2px solid var(--ink);
+}
+
+.btn-icon-bare {
+  width: 36px;
+  height: 36px;
+  display: inline-grid;
+  place-items: center;
+  border: 2px solid transparent;
+}
+
+.btn-icon-bare:hover {
+  border-color: currentColor;
+}
+
+.tab-bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  border-bottom: var(--rule-heavy);
+}
+
+.tab-btn {
+  padding: 12px 8px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  border-right: var(--rule);
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.tab-btn:last-child {
+  border-right: none;
+}
+
+.tab-btn.is-active {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.panel-body {
+  flex: 1 1 auto;
+}
+
+/* Search & filter controls */
+.search-form {
+  display: flex;
+  border-bottom: var(--rule);
+}
+
+.search-input-wrap {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+}
+
+.search-input {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 14px 0;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+
+.search-input:focus {
+  outline: none;
+}
+
+.btn-solid {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 18px;
+  background: var(--ink);
+  color: var(--bg);
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: 0.01em;
+  border: 2px solid var(--ink);
+}
+
+.btn-solid:hover {
+  background: var(--accent);
+  color: #000000;
+}
+
+.btn-outline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 2px solid var(--ink);
+  font-weight: 600;
+  font-size: 12px;
+  letter-spacing: 0.01em;
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.btn-outline:hover {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.preset-strip {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: var(--rule);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.preset-strip::-webkit-scrollbar {
+  display: none;
+}
+.preset-strip .chip-btn {
+  flex-shrink: 0;
+}
+
+.chip-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border: 2px solid var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.chip-btn.is-active,
+.chip-btn:hover {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.chip-btn--right {
+  margin-left: auto;
+}
+
+.filter-drawer {
+  border-bottom: var(--rule);
+}
+
+.filter-summary {
+  padding: 10px 14px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+  list-style: none;
+}
+
+.filter-summary::before {
+  content: '+ ';
+}
+
+.filter-drawer[open] .filter-summary::before {
+  content: '− ';
+}
+
+.filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 10px;
+  padding: 0 14px 14px;
+}
+
+.filter-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
+.filter-field select,
+.filter-field input {
+  padding: 8px 10px;
+  border: 2px solid var(--ink);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.filter-actions {
+  display: flex;
+  align-items: flex-end;
+}
+
+/* Thick-ruled Swiss station rows */
+.station-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.station-row {
+  border-bottom: var(--rule);
+}
+
+.station-row.is-current {
+  background: var(--accent);
+  color: #000000;
+}
+
+.station-row-btn {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 38px 1fr 56px;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  text-align: left;
+}
+
+.station-row-btn:hover {
+  background: rgba(var(--accent-rgb), 0.2);
+}
+
+.station-row.is-current .station-row-btn:hover {
+  background: transparent;
+}
+
+.station-index {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.65;
+}
+
+.station-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.station-name {
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-size: 16px;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.station-track {
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.station-meta {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  opacity: 0.78;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.station-thumb-box {
+  width: 56px;
+  height: 56px;
+  border: 2px solid currentColor;
+  background: var(--accent);
+  overflow: hidden;
+  display: block;
+}
+
+.station-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  filter: url(#signal-duotone);
+}
+
+/* ==========================================================================
+   ANALOG DIAL SCRUBBER MODE
+   ========================================================================== */
+
+.dial-panel {
+  padding: 20px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.dial-readout {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  border-bottom: var(--rule-heavy);
+  padding-bottom: 10px;
+}
+
+.dial-freq {
+  font-family: var(--font-display);
+  font-size: 48px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.dial-meta {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.dial-scale {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  height: 36px;
+  border-bottom: 2px solid var(--ink);
+  padding-bottom: 4px;
+}
+
+.dial-tick {
+  width: 2px;
+  height: 14px;
+  background: var(--ink);
+  opacity: 0.55;
+}
+
+.dial-tick.is-major {
+  width: 4px;
+  height: 30px;
+  background: var(--accent);
+  opacity: 1;
+}
+
+.dial-scale-wrap {
+  position: relative;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.dial-needle {
+  position: absolute;
+  top: -4px;
+  bottom: 0;
+  width: 4px;
+  background: var(--accent);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.dial-scrubber {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 36px;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.dial-scrubber:focus {
+  outline: none;
+}
+
+.dial-scrubber::-webkit-slider-runnable-track {
+  height: 6px;
+  background: var(--ink);
+}
+
+.dial-scrubber::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 24px;
+  height: 32px;
+  margin-top: -13px;
+  background: var(--accent);
+  border: 3px solid var(--ink);
+}
+
+.dial-scrubber::-moz-range-track {
+  height: 6px;
+  background: var(--ink);
+}
+
+.dial-scrubber::-moz-range-thumb {
+  width: 24px;
+  height: 32px;
+  background: var(--accent);
+  border: 3px solid var(--ink);
+  border-radius: 0;
+}
+
+.dial-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  height: 116px;
+  overflow: hidden;
+  border: var(--rule-heavy);
+}
+
+.dial-card-text {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.dial-station-name {
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-size: 20px;
+  line-height: 1.08;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.dial-station-tags {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  margin-top: 6px;
+  opacity: 0.8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dial-tune-btn {
+  width: 98px;
+  flex-shrink: 0;
+  padding: 12px 10px;
+}
+
+/* ==========================================================================
+   SUBVIEWS: LIBRARY, HISTORY, STATS, SETTINGS
+   ========================================================================== */
+
+.subview-panel {
+  padding-bottom: 32px;
+}
+
+.subview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: var(--rule);
+}
+
+.subview-header--spaced {
+  border-top: var(--rule-heavy);
+  margin-top: 12px;
+}
+
+.subview-header h2 {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: 16px;
+  letter-spacing: 0;
+  font-weight: 700;
+}
+
+.subview-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.file-upload-btn {
+  cursor: pointer;
+}
+
+.history-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.history-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 2px solid var(--ink);
+}
+
+.history-main {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.history-time {
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.7;
+}
+
+.history-title {
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.history-sub {
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+.history-links {
+  display: flex;
+  gap: 6px;
+}
+
+.history-links a {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-decoration: none;
+  padding: 4px 8px;
+  border: 2px solid var(--ink);
+  color: var(--ink);
+}
+
+.history-links a:hover {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+/* Swiss hard-edged daily stats bar chart */
+.stats-chart {
+  display: grid;
+  grid-template-columns: repeat(14, 1fr);
+  gap: 4px;
+  padding: 16px;
+  height: 150px;
+  border-bottom: var(--rule);
+}
+
+.stats-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+}
+
+.stats-bar-wrap {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  border-bottom: 2px solid var(--ink);
+}
+
+.stats-bar {
+  width: 100%;
+  background: var(--accent);
+  min-height: 2px;
+}
+
+.stats-label {
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-card {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.settings-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 2px solid var(--ink);
+}
+
+.settings-toggle-row:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.fineprint-note {
+  margin: 2px 0 0;
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+.shortcut-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+  padding: 14px 16px;
+  margin: 0;
+}
+
+.shortcut-list > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.shortcut-list dt {
+  padding: 3px 8px;
+  border: 2px solid var(--ink);
+  font-weight: 700;
+  font-size: 11px;
+  min-width: 56px;
+  text-align: center;
+}
+
+.shortcut-list dd {
+  margin: 0;
+  font-size: 13px;
+}
+
+/* Status, loading, errors, toast */
+.loading-bar,
+.empty-note {
+  padding: 20px 16px;
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+}
+
+.error-banner {
+  margin: 14px;
+  padding: 14px;
+  border: var(--rule-heavy);
+  background: var(--accent);
+  color: #000000;
+}
+
+.error-banner p {
+  margin: 6px 0 10px;
+  font-size: 13px;
+}
+
+.signal-toast {
+  position: fixed;
+  right: 16px;
+  bottom: 70px;
+  padding: 10px 16px;
+  background: var(--ink);
+  color: var(--bg);
+  border: 3px solid var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 60;
+}
+
+.signal-toast.is-visible {
+  opacity: 1;
+}
+
+@media (min-width: 900px) {
+  .signal-toast {
+    bottom: 20px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+.poster-badge-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.error-banner-compact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: var(--rule);
+  background: var(--accent);
+  color: #000000;
+  font-size: 12px;
+}
+
+.error-banner-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.diag-box {
+  margin: 0;
+  padding: 12px;
+  border: 2px solid var(--ink);
+  background: var(--bg);
+  color: var(--ink);
+  font-family: monospace;
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* ==========================================================================
+   V5 ADDITIONS: NATIVE ANTON MONOGRAMS & NON-LATIN (DEVANAGARI) HEADLINES
+   ========================================================================== */
+
+.poster-monogram {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--poster-black);
+  user-select: none;
+  position: relative;
+}
+
+.poster-monogram::before {
+  content: '';
+  position: absolute;
+  inset: 18px;
+  border: 4px solid var(--poster-black);
+  opacity: 0.22;
+  pointer-events: none;
+}
+
+.poster-monogram span {
+  font-family: var(--font-display);
+  font-size: clamp(140px, 38vw, 260px);
+  line-height: 0.88;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--poster-black);
+}
+
+.thumb-monogram {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  background: var(--accent);
+  color: var(--poster-black);
+  font-family: var(--font-display);
+  font-size: 24px;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  user-select: none;
+}
+
+/* Non-Latin scripts (Devanagari, Arabic, CJK, etc.): disable thin text-stroke that hollows glyphs */
+.poster-title--nonlatin {
+  font-weight: 900;
+  line-height: 1.16;
+  letter-spacing: 0;
+  text-transform: none;
+  -webkit-text-stroke: 0;
+  text-shadow:
+    1px 1px 0 #000000,
+    2px 2px 0 #000000,
+    3px 3px 0 #000000,
+    4px 4px 0 #000000;
+}
+
+/* ==========================================================================
+   V6 PROD: DESKTOP RESPONSIVENESS, LISTEN-ON MODAL & AI STATUS
+   ========================================================================== */
+
+.poster-colophon,
+.transport-bar {
+  flex-shrink: 0;
+}
+
+@media (min-width: 900px) {
+  .swiss-shell {
+    height: 100vh;
+    overflow: hidden;
+    grid-template-columns: minmax(380px, 44%) 1fr;
+  }
+
+  .col-poster,
+  .swiss-shell[data-mobile-panel='panel'] .col-poster {
+    height: 100vh;
+    max-height: 100vh;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .poster-stage {
+    height: 100%;
+    max-height: 100%;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .poster-frame {
+    flex: 1 1 0;
+    min-height: 0;
+  }
+
+  .col-directory,
+  .swiss-shell[data-mobile-panel='panel'] .col-directory {
+    height: 100vh;
+    min-height: 0;
+    overflow-y: auto;
+  }
+}
+
+/* Single Listen-on trigger button */
+.btn-listen-on {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 2px solid var(--poster-black);
+  background: var(--poster-paper);
+  color: var(--poster-black);
+  font-size: 12px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.btn-listen-on .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.btn-listen-on:hover {
+  background: var(--poster-black);
+  color: var(--poster-paper);
+}
+
+/* Hard-edged Swiss modal for streaming service picker */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.72);
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  z-index: 80;
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 360px;
+  background: var(--bg);
+  color: var(--ink);
+  border: 4px solid var(--ink);
+}
+
+.modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 3px solid var(--ink);
+}
+
+.modal-kicker {
+  font-size: 11px;
+  font-weight: 700;
+  opacity: 0.7;
+}
+
+.modal-title {
+  margin: 2px 0 0;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.modal-service-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.modal-service-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  border-bottom: 2px solid var(--ink);
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.modal-service-btn:last-child {
+  border-bottom: none;
+}
+
+.modal-service-btn:hover {
+  background: var(--accent);
+  color: #000000;
+}
+
+.modal-service-btn .icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* AI Tools provider & live status rows */
+.preset-strip--inline {
+  padding: 0;
+  border-bottom: none;
+}
+
+.api-status-list {
+  display: flex;
+  flex-direction: column;
+  border: 2px solid var(--ink);
+}
+
+.api-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 2px solid var(--ink);
+  font-size: 13px;
+}
+
+.api-status-row:last-child {
+  border-bottom: none;
+}
+
+.api-model-name {
+  display: block;
+  font-size: 11px;
+  opacity: 0.72;
+  font-family: monospace;
+}
+
+.status-pill {
+  padding: 3px 8px;
+  border: 2px solid var(--ink);
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.status-pill.is-ok {
+  background: var(--accent);
+  color: #000000;
+  border-color: #000000;
+}
+
+/* ==========================================================================
+   V7 FINAL POLISH: DESKTOP FIT, ICON-ONLY LOG BUTTON & EDGE-CASE CLAMPING
+   ========================================================================== */
+
+.poster-headline-overlay {
+  max-height: 100%;
+  overflow: hidden;
+}
+
+.poster-artist-row {
+  flex-wrap: nowrap;
+  gap: 10px;
+}
+
+.poster-artist {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fineprint-cell {
+  min-width: 0;
+}
+
+.history-row {
+  flex-wrap: nowrap;
+  gap: 10px;
+}
+
+.history-main {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.history-main > div {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.history-time {
+  flex-shrink: 0;
+}
+
+.history-title,
+.history-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.btn-icon-only {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+.btn-icon-only .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.btn-transport--primary {
+  min-width: 106px;
+}
+
+.btn-transport--icon {
+  min-width: 44px;
+}
+
+.volume-block {
+  padding: 0 10px;
+  gap: 6px;
+  min-width: 0;
+}
+
+.volume-slider {
+  width: 64px;
+}
+
+@media (min-width: 900px) and (max-width: 1140px) {
+  .btn-transport--primary {
+    min-width: 94px;
+    padding: 0 10px;
+    font-size: 17px;
+  }
+
+  .btn-transport--icon {
+    min-width: 40px;
+    padding: 0 6px;
+  }
+
+  .volume-slider {
+    width: 46px;
+  }
+}
+
+/* ==========================================================================
+   V8 POLISH: ACTIVE TOGGLE HIGHLIGHT, MOBILE TRANSPORT GRID & COLOPHON
+   ========================================================================== */
+
+.btn-outline.is-active {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+@media (max-width: 480px) {
+  .transport-bar .btn-transport--primary {
+    flex: 1.85 1 0;
+    min-width: 0;
+    padding: 0 10px;
+  }
+
+  .transport-bar .btn-transport--icon {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0;
+  }
+
+  .transport-bar .volume-block {
+    flex: 1 1 0;
+    margin-left: 0;
+    padding: 0;
+    justify-content: center;
+  }
+}
+
+.tools-colophon {
+  margin-top: 12px;
+  padding: 16px 16px 4px;
+  border-top: 2px solid var(--ink);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  opacity: 0.72;
+}
+
+.tools-colophon a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  font-weight: 600;
+}
+
+.tools-colophon a:hover {
+  opacity: 1;
+}

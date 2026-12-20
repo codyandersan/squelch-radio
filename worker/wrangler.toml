@@ -1,0 +1,27 @@
+name = "squelch-radio-worker"
+main = "src/index.js"
+compatibility_date = "2025-01-15"
+
+# Cloudflare Workers AI binding (10,000 Neurons/day hard-capped free tier)
+[ai]
+binding = "AI"
+
+[vars]
+# Comma-separated list of allowed frontend origins (no trailing slashes).
+# Replace with your Cloudflare Pages URL after deploying the frontend.
+ALLOWED_ORIGINS = "https://squelch-radio.pages.dev,http://localhost:5173,http://127.0.0.1:5173"
+
+# Cache TTLs in seconds
+ICY_CACHE_TTL = "12"
+ARTWORK_CACHE_TTL = "86400"
+FAVICON_CACHE_TTL = "86400"
+AI_CACHE_TTL = "604800"
+
+# Request timeouts in milliseconds
+ICY_TIMEOUT_MS = "6000"
+API_TIMEOUT_MS = "5000"
+FAVICON_TIMEOUT_MS = "5000"
+AI_TIMEOUT_MS = "12000"
+
+# Optional: set an unbilled Google AI Studio key as a Worker secret for Gemini Flash-Lite fallback:
+#   npx wrangler secret put GEMINI_API_KEY
