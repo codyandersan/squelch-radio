@@ -9,7 +9,7 @@ binding = "AI"
 [vars]
 # Comma-separated list of allowed frontend origins (no trailing slashes).
 # Replace with your Cloudflare Pages URL after deploying the frontend.
-ALLOWED_ORIGINS = "https://squelch-radio.pages.dev,http://localhost:5173,http://127.0.0.1:5173"
+ALLOWED_ORIGINS = "https://squelch-radio.pages.dev,https://squelch.prakhartri.me,http://localhost:5173,http://127.0.0.1:5173"
 
 # Cache TTLs in seconds
 ICY_CACHE_TTL = "12"
