@@ -8,7 +8,7 @@ export const CONFIG = {
 
   workerBaseUrl:
     (typeof import.meta !== 'undefined' && import.meta.env && import.meta.env.VITE_WORKER_URL) ||
-    'http://127.0.0.1:8787',
+    (typeof window !== 'undefined' && ['localhost', '127.0.0.1'].includes(window.location.hostname) ? 'http://127.0.0.1:8787' : 'https://squelch-radio-worker.prakhar-ad-tr.workers.dev'),
 
   radioBrowser: {
     serversEndpoint: 'https://all.api.radio-browser.info/json/servers',
