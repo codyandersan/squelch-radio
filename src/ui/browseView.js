@@ -71,7 +71,7 @@ export function renderBrowseView(state) {
         s.distanceKm != null ? `${s.distanceKm} km` : null,
       ]
         .filter(Boolean)
-        .join(' · ');
+        .join(' / ');
 
       const thumbHtml = externalThumb
         ? `<img
@@ -100,7 +100,7 @@ export function renderBrowseView(state) {
               ${
                 trackText
                   ? `<span class="station-track">${escapeHtml(trackText)}</span>`
-                  : `<span class="station-meta">${escapeHtml(meta)}${s.tags?.length ? ` · ${escapeHtml(s.tags.slice(0, 2).join(', '))}` : ''}</span>`
+                  : `<span class="station-meta">${escapeHtml(meta)}${s.tags?.length ? ` / ${escapeHtml(s.tags.slice(0, 2).join(', '))}` : ''}</span>`
               }
             </span>
             <span class="station-thumb-box">
@@ -124,7 +124,7 @@ export function renderBrowseView(state) {
     <div class="dial-panel" aria-label="Analog frequency dial">
       <div class="dial-readout">
         <span id="dial-freq" class="dial-freq">${dialStation ? `${(88.1 + safeDialIdx * 0.5).toFixed(1)} MHz` : '---.- MHz'}</span>
-        <span id="dial-meta" class="dial-meta">${dialStation ? `${escapeHtml(dialStation.countrycode || 'Intl')} · ${escapeHtml(dialStation.codec || 'Audio')}${dialStation.bitrate ? ` ${dialStation.bitrate}k` : ''}` : 'No stations'}</span>
+        <span id="dial-meta" class="dial-meta">${dialStation ? `${escapeHtml(dialStation.countrycode || 'Intl')} / ${escapeHtml(dialStation.codec || 'Audio')}${dialStation.bitrate ? ` ${dialStation.bitrate}k` : ''}` : 'No stations'}</span>
       </div>
 
       <div class="dial-scale-wrap">
@@ -173,7 +173,7 @@ export function renderBrowseView(state) {
             id="station-search-input"
             name="q"
             class="search-input"
-            placeholder="Search stations (e.g. KIIS, NTS, FIP)..."
+            placeholder="Search stations..."
             value="${escapeHtml(filters.name)}"
             autocomplete="off"
           />
@@ -197,7 +197,7 @@ export function renderBrowseView(state) {
       </div>
 
       <details class="filter-drawer" ${filters.open ? 'open' : ''}>
-        <summary class="filter-summary">Filters (Country · Language · Tag · Codec · Bitrate)</summary>
+        <summary class="filter-summary">Filters</summary>
         <div class="filter-grid">
           <label class="filter-field">
             <span>Country</span>
@@ -246,7 +246,7 @@ export function renderBrowseView(state) {
       ${
         stationsError
           ? `<div class="error-banner-compact" role="alert">
-              <span><strong>Note:</strong> ${escapeHtml(stationsError)}</span>
+              <span>${escapeHtml(stationsError)}</span>
               <div class="error-banner-actions">
                 <button class="btn-outline" data-action="reload-stations">Retry</button>
                 <button class="btn-outline" data-action="dismiss-error">✕</button>

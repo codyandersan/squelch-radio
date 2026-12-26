@@ -18,26 +18,55 @@ function extractId3Text(data) {
   if (!(data instanceof Uint8Array) || data.length < 10) return '';
   if (data[0] !== 0x49 || data[1] !== 0x44 || data[2] !== 0x33) return '';
 
+  const majorVersion = data[3];
+  const isSynchsafe = majorVersion === 4;
   const frames = {};
   let offset = 10;
-  const decoder = new TextDecoder('utf-8', { fatal: false });
+
+  function decodeId3Payload(bytes, encoding) {
+    try {
+      if (encoding === 0x00) {
+        return new TextDecoder('iso-8859-1', { fatal: false }).decode(bytes);
+      }
+      if (encoding === 0x01) {
+        if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+          return new TextDecoder('utf-16be', { fatal: false }).decode(bytes.subarray(2));
+        }
+        if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+          return new TextDecoder('utf-16le', { fatal: false }).decode(bytes.subarray(2));
+        }
+        return new TextDecoder('utf-16le', { fatal: false }).decode(bytes);
+      }
+      if (encoding === 0x02) {
+        return new TextDecoder('utf-16be', { fatal: false }).decode(bytes);
+      }
+      return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+    } catch {
+      return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+    }
+  }
 
   while (offset + 10 < data.length) {
     const id = String.fromCharCode(data[offset], data[offset + 1], data[offset + 2], data[offset + 3]);
     if (!/^[A-Z0-9]{4}$/.test(id)) break;
 
-    const size =
-      (data[offset + 4] << 24) |
-      (data[offset + 5] << 16) |
-      (data[offset + 6] << 8) |
-      data[offset + 7];
+    const size = isSynchsafe
+      ? ((data[offset + 4] & 0x7f) << 21) |
+        ((data[offset + 5] & 0x7f) << 14) |
+        ((data[offset + 6] & 0x7f) << 7) |
+        (data[offset + 7] & 0x7f)
+      : (data[offset + 4] << 24) |
+        (data[offset + 5] << 16) |
+        (data[offset + 6] << 8) |
+        data[offset + 7];
 
     offset += 10;
     if (size <= 0 || offset + size > data.length) break;
 
     if (id === 'TIT2' || id === 'TPE1' || id === 'TXXX') {
+      const encoding = data[offset];
       const payload = data.subarray(offset + 1, offset + size);
-      const text = decoder.decode(payload).replace(/\u0000/g, '').trim();
+      const text = decodeId3Payload(payload, encoding).replace(/\u0000/g, '').trim();
       if (text) frames[id] = text;
     }
     offset += size;
@@ -45,6 +74,15 @@ function extractId3Text(data) {
 
   if (frames.TPE1 && frames.TIT2) return `${frames.TPE1} - ${frames.TIT2}`;
   return frames.TIT2 || frames.TXXX || '';
+}
+
+function inferArtworkMime(url) {
+  if (!url) return 'image/jpeg';
+  const clean = String(url).split(/[?#]/)[0].toLowerCase();
+  if (clean.endsWith('.svg')) return 'image/svg+xml';
+  if (clean.endsWith('.png')) return 'image/png';
+  if (clean.endsWith('.webp')) return 'image/webp';
+  return 'image/jpeg';
 }
 
 function isInterruptedPlayError(err) {
@@ -86,6 +124,7 @@ export function createAudioPlayer({
 
   // Listening stats ticker (records minutes played per YYYY-MM-DD)
   let statsIntervalId = null;
+  let lastPlayingAt = null;
 
   function emit() {
     onStateChange({
@@ -123,11 +162,15 @@ export function createAudioPlayer({
     }
   }
 
-  function recordListeningMinute() {
-    if (status !== 'playing' || !currentStation) return;
+  function flushListeningMinutes() {
+    if (!lastPlayingAt || !currentStation) return;
+    const elapsedMs = Date.now() - lastPlayingAt;
+    const wholeMinutes = Math.floor(elapsedMs / 60_000);
+    if (wholeMinutes <= 0) return;
+    lastPlayingAt += wholeMinutes * 60_000;
     const today = new Date().toISOString().slice(0, 10);
     const stats = readStorage('signal_stats_v1', {});
-    stats[today] = (stats[today] || 0) + 1;
+    stats[today] = (stats[today] || 0) + wholeMinutes;
     const keys = Object.keys(stats).sort();
     if (keys.length > 60) {
       keys.slice(0, keys.length - 60).forEach((k) => delete stats[k]);
@@ -136,11 +179,17 @@ export function createAudioPlayer({
   }
 
   function startStatsTicker() {
+    if (!lastPlayingAt) lastPlayingAt = Date.now();
     if (statsIntervalId) return;
-    statsIntervalId = setInterval(recordListeningMinute, 60_000);
+    statsIntervalId = setInterval(() => {
+      if (status !== 'playing' || !currentStation) return;
+      flushListeningMinutes();
+    }, 60_000);
   }
 
   function stopStatsTicker() {
+    flushListeningMinutes();
+    lastPlayingAt = null;
     if (statsIntervalId) {
       clearInterval(statsIntervalId);
       statsIntervalId = null;
@@ -150,7 +199,7 @@ export function createAudioPlayer({
   function resolvePlaybackUrl(station, forceProxy) {
     const raw = station.url_resolved;
     const isHttpsPage = typeof window !== 'undefined' && window.location.protocol === 'https:';
-    const isHttpStream = raw.startsWith('http://');
+    const isHttpStream = /^http:\/\//i.test(raw);
     const workerBase = (getWorkerUrl() || '').replace(/\/+$/, '');
 
     if ((isHttpsPage && isHttpStream) || forceProxy) {
@@ -180,7 +229,10 @@ export function createAudioPlayer({
 
     if (reconnectAttempts < CONFIG.audio.maxReconnectAttempts) {
       reconnectAttempts += 1;
-      const tryProxy = useProxy || reconnectAttempts >= 2;
+      const isHttpsPage = typeof window !== 'undefined' && window.location.protocol === 'https:';
+      const isHttpStream = /^http:\/\//i.test(currentStation.url_resolved || '');
+      const mustProxy = isHttpsPage && isHttpStream;
+      const tryProxy = mustProxy || reconnectAttempts % 2 === 0;
       const delay = CONFIG.audio.reconnectBaseDelayMs * 2 ** (reconnectAttempts - 1);
       status = 'buffering';
       errorDetail = `Reconnecting (${reconnectAttempts}/${CONFIG.audio.maxReconnectAttempts})...`;
@@ -256,9 +308,29 @@ export function createAudioPlayer({
             }
           });
 
+          let networkRecovered = false;
+          let mediaRecovered = false;
+
           hlsInstance.on(Hls.Events.ERROR, (_evt, data) => {
             if (sessionId !== playSessionId) return;
             if (data.fatal) {
+              if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !networkRecovered && hlsInstance) {
+                networkRecovered = true;
+                try {
+                  hlsInstance.startLoad();
+                  return;
+                } catch {
+                  // fall through to handleStreamFailure
+                }
+              } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !mediaRecovered && hlsInstance) {
+                mediaRecovered = true;
+                try {
+                  hlsInstance.recoverMediaError();
+                  return;
+                } catch {
+                  // fall through to handleStreamFailure
+                }
+              }
               handleStreamFailure(`HLS error: ${data.details}`, sessionId);
             }
           });
@@ -283,6 +355,7 @@ export function createAudioPlayer({
 
   // Native audio lifecycle listeners
   audio.addEventListener('playing', () => {
+    if (!currentStation || status === 'paused' || status === 'idle' || !audio.getAttribute('src')) return;
     clearTimers();
     reconnectAttempts = 0;
     errorDetail = '';
@@ -292,6 +365,24 @@ export function createAudioPlayer({
       navigator.mediaSession.playbackState = 'playing';
     }
     emit();
+  });
+
+  audio.addEventListener('pause', () => {
+    if (status === 'playing' || status === 'buffering' || status === 'connecting') {
+      clearTimers();
+      stopStatsTicker();
+      status = currentStation ? 'paused' : 'idle';
+      if ('mediaSession' in navigator) {
+        navigator.mediaSession.playbackState = 'paused';
+      }
+      emit();
+    }
+  });
+
+  audio.addEventListener('ended', () => {
+    if (currentStation && status === 'playing') {
+      handleStreamFailure('Stream ended unexpectedly.', playSessionId);
+    }
   });
 
   audio.addEventListener('waiting', () => {
@@ -335,12 +426,12 @@ export function createAudioPlayer({
     playSessionId += 1;
     clearTimers();
     destroyHls();
-    audio.pause();
-    audio.removeAttribute('src');
-    audio.load();
     stopStatsTicker();
     status = currentStation ? 'paused' : 'idle';
     errorDetail = '';
+    audio.pause();
+    audio.removeAttribute('src');
+    audio.load();
     if ('mediaSession' in navigator) {
       navigator.mediaSession.playbackState = 'paused';
     }
@@ -391,11 +482,25 @@ export function createAudioPlayer({
     emit();
   }
 
+  function checkSleepTimer() {
+    if (sleepEndsAt && Date.now() >= sleepEndsAt) {
+      if (sleepTimerId) {
+        clearTimeout(sleepTimerId);
+        sleepTimerId = null;
+      }
+      sleepEndsAt = null;
+      sleepMinutes = null;
+      pause();
+      return true;
+    }
+    return false;
+  }
+
   function updateMediaSession({ title, artist, album, artworkUrl }) {
     if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
     const artwork = artworkUrl
-      ? [{ src: artworkUrl, sizes: '600x600', type: 'image/jpeg' }]
-      : [{ src: '/icons/icon-512.svg', sizes: '512x512', type: 'image/svg+xml' }];
+      ? [{ src: artworkUrl, sizes: '600x600', type: inferArtworkMime(artworkUrl) }]
+      : [{ src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' }];
 
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
@@ -421,6 +526,8 @@ export function createAudioPlayer({
     setVolume,
     toggleMute,
     setSleepTimer,
+    checkSleepTimer,
+    syncStats: flushListeningMinutes,
     updateMediaSession,
     getState() {
       return {

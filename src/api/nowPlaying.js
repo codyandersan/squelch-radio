@@ -1,6 +1,6 @@
 /**
  * Frugal Now-Playing metadata poller.
- * - Polls Worker /api/now-playing every 15s ONLY while playing AND tab is visible.
+ * - Polls Worker /api/now-playing every 15s while playing (35s in background tab).
  * - Uses 5-state broadcast classification ('song' | 'show' | 'ad' | 'talk' | 'live')
  *   with station tag priors, fuzzy station-ID detection, and per-station overrides.
  * - Anti-flicker hysteresis + session per-station slogan memory.
@@ -9,7 +9,7 @@
  */
 
 import { CONFIG } from '../config.js';
-import { classifyBroadcast } from '../utils/textClean.js';
+import { classifyBroadcast, cleanRawStreamTitle, parseTrackString } from '../utils/textClean.js';
 import { lookupSongArtwork } from './artwork.js';
 import { classifyTitleWithAi } from './aiClassifier.js';
 
@@ -27,6 +27,9 @@ export function createNowPlayingController({
   let lastRawTitle = null;
   let lastStationHeaders = null;
   let inFlightController = null;
+  let aiAbortController = null;
+  let lastSupported = true;
+  let lastUnsupportedUuid = null;
 
   // Anti-flicker hysteresis state (per active station)
   let lastEmittedMeta = null;
@@ -66,18 +69,28 @@ export function createNowPlayingController({
     }
   }
 
+  function cancelAiInFlight() {
+    if (aiAbortController) {
+      aiAbortController.abort();
+      aiAbortController = null;
+    }
+  }
+
   function scheduleNext() {
     clearTimer();
-    if (!isPlaying || !activeStation || document.hidden) return;
-    if (activeStation.hls && consecutiveFailures >= 1) return;
+    if (!isPlaying || !activeStation) return;
+
+    const baseInterval = document.hidden
+      ? CONFIG.polling.backgroundIntervalMs || 35_000
+      : CONFIG.polling.intervalMs;
 
     const backoff =
       consecutiveFailures > 0
         ? Math.min(
-            CONFIG.polling.intervalMs * CONFIG.polling.backoffMultiplier ** consecutiveFailures,
+            baseInterval * CONFIG.polling.backoffMultiplier ** consecutiveFailures,
             CONFIG.polling.maxBackoffMs,
           )
-        : CONFIG.polling.intervalMs;
+        : baseInterval;
 
     timerId = setTimeout(pollOnce, backoff);
   }
@@ -85,12 +98,26 @@ export function createNowPlayingController({
   function isAmbiguousForAi(final, art, rawTitle) {
     const trimmed = String(rawTitle || '').trim();
     if (trimmed.length < 3) return false;
-    // Never waste tokens on already-matched songs, explicit iHeart spots, or empty/URL strings
-    if (art.status === 'matched') return false;
+    // Never waste tokens on already-found songs, explicit iHeart spots, or empty/station-ID/ad strings
+    if (art.status === 'found') return false;
     if (final.structured?.songSpot) return false;
-    if (final.reason === 'empty-music-prior' || final.reason === 'empty-talk-prior') return false;
-    if (final.reason === 'station-slogan-or-id' || final.reason === 'repeated-station-slogan') return false;
-    if (final.reason === 'spot-block-or-ad') return false;
+    if (final.reason === 'empty-on-music-station' || final.reason === 'empty-on-talk-station') return false;
+    if (
+      final.reason === 'station-slogan' ||
+      final.reason === 'equals-station' ||
+      final.reason === 'station-id-slogan-pair' ||
+      final.reason === 'trailing-station-id' ||
+      final.reason === 'repeated-station-slogan'
+    ) {
+      return false;
+    }
+    if (
+      final.reason === 'spot-block-marker' ||
+      final.reason === 'ad-or-corporate-pattern' ||
+      final.reason === 'duplicate-halves-no-art'
+    ) {
+      return false;
+    }
 
     // Ambiguous cases where a tiny LLM adds real value:
     // 1. Unsplit string on music or talk station
@@ -136,16 +163,33 @@ export function createNowPlayingController({
       override,
     });
 
+    const isRescuableRejection =
+      (pre.reason === 'ad-or-corporate-pattern' ||
+        pre.reason === 'duplicate-halves-no-art' ||
+        (typeof pre.reason === 'string' && pre.reason.startsWith('keyword:'))) &&
+      pre.structured?.songSpot !== 'F' &&
+      pre.structured?.songSpot !== 'T' &&
+      pre.reason !== 'spot-block-marker';
+
     const shouldLookupArt =
-      (pre.kind === 'song' || (pre.kind === 'live' && pre.title && pre.title.length >= 3)) &&
-      pre.kind !== 'ad' &&
+      (pre.kind === 'song' ||
+        (pre.kind === 'live' && pre.title && pre.title.length >= 3) ||
+        isRescuableRejection) &&
       override !== 'talk' &&
       override !== 'show' &&
       override !== 'ad';
 
     let art = { status: 'none', artworkUrl: null, source: null };
     if (shouldLookupArt) {
-      art = await lookupSongArtwork(pre.artist, pre.title, {
+      let artArtist = pre.artist;
+      let artTitle = pre.title;
+      if (isRescuableRejection && !artTitle) {
+        const cleanedForArt = cleanRawStreamTitle(rawTitle, station.name);
+        const parsedForArt = parseTrackString(cleanedForArt);
+        artArtist = parsedForArt.artist;
+        artTitle = parsedForArt.title || cleanedForArt;
+      }
+      art = await lookupSongArtwork(artArtist, artTitle, {
         workerBaseUrl: getWorkerUrl(),
         dataSaver: isDataSaver(),
         directArtUrl: pre.structured?.amgArtworkUrl || '',
@@ -165,7 +209,7 @@ export function createNowPlayingController({
     });
 
     // Per-station slogan memory
-    if (override === 'auto' && final.kind === 'song' && art.status !== 'matched') {
+    if (override === 'auto' && final.kind === 'song' && art.status !== 'found') {
       const seenCount = recordNonArtworkReturn(station.stationuuid, rawTitle);
       if (seenCount >= 3) {
         final = {
@@ -176,7 +220,7 @@ export function createNowPlayingController({
           title: '',
         };
       }
-    } else if (final.kind === 'song' && art.status === 'matched') {
+    } else if (final.kind === 'song' && art.status === 'found') {
       const mem = stationSloganMemory.get(station.stationuuid);
       if (mem) mem.lastKey = String(rawTitle || '').trim().toLowerCase();
     }
@@ -222,6 +266,10 @@ export function createNowPlayingController({
     // Pass 3 (Non-blocking AI refinement): ONLY if AI enabled, not Data Saver, override is auto, and title is ambiguous
     const aiCfg = (getAiConfig && getAiConfig()) || { enabled: false, provider: 'auto' };
     if (aiCfg.enabled && !isDataSaver() && override === 'auto' && isAmbiguousForAi(final, art, rawTitle)) {
+      cancelAiInFlight();
+      const aiController = new AbortController();
+      aiAbortController = aiController;
+
       const aiRes = await classifyTitleWithAi({
         workerBaseUrl: getWorkerUrl(),
         stationName: station.name,
@@ -229,14 +277,16 @@ export function createNowPlayingController({
         icyName,
         rawTitle,
         provider: aiCfg.provider || 'auto',
+        signal: aiController.signal,
       });
 
+      if (aiAbortController === aiController) aiAbortController = null;
       if (!aiRes || !activeStation || activeStation.stationuuid !== station.stationuuid || lastRawTitle !== rawTitle) {
         return;
       }
 
       let aiArt = art;
-      if (aiRes.kind === 'song' && art.status !== 'matched') {
+      if (aiRes.kind === 'song' && art.status !== 'found') {
         const qArtist = aiRes.artist || '';
         const qTitle = aiRes.title || aiRes.artworkQuery || '';
         if (qTitle) {
@@ -251,14 +301,26 @@ export function createNowPlayingController({
         return;
       }
 
+      const nextTitle = aiRes.title || (aiRes.kind === 'song' ? aiArt.matchedTitle || '' : '');
+      const nextArtworkUrl = aiRes.kind === 'song' ? aiArt.artworkUrl || null : null;
+      if (aiRes.kind === 'song' && !nextTitle && !nextArtworkUrl) {
+        return;
+      }
+
+      if (aiRes.kind === 'song') {
+        bumperHoldRemaining = CONFIG.polling.bumperHoldPolls ?? 1;
+      } else {
+        bumperHoldRemaining = 0;
+      }
+
       const upgraded = {
         ...meta,
         kind: aiRes.kind,
         reason: `ai:${aiRes.provider}`,
         artist: aiRes.artist || (aiRes.kind === 'song' ? aiArt.matchedArtist || '' : ''),
-        title: aiRes.title || (aiRes.kind === 'song' ? aiArt.matchedTitle || '' : ''),
+        title: nextTitle,
         isRepeat: aiRes.isRepeat || meta.isRepeat,
-        artworkUrl: aiRes.kind === 'song' ? aiArt.artworkUrl || null : null,
+        artworkUrl: nextArtworkUrl,
         artworkSource: aiArt.source || meta.artworkSource,
         artworkStatus: aiArt.status,
       };
@@ -268,7 +330,8 @@ export function createNowPlayingController({
   }
 
   async function pollOnce() {
-    if (!isPlaying || !activeStation || document.hidden) return;
+    if (!isPlaying || !activeStation) return;
+    if (lastUnsupportedUuid === activeStation.stationuuid) return;
     const workerBase = (getWorkerUrl() || '').replace(/\/+$/, '');
     if (!workerBase) return;
 
@@ -290,10 +353,15 @@ export function createNowPlayingController({
       lastStationHeaders = data.stationHeaders || null;
 
       if (!data.supported) {
+        lastSupported = false;
+        lastUnsupportedUuid = station.stationuuid;
         await processRawTitle('', { supported: false, stationHeaders: lastStationHeaders });
         clearTimer();
         return;
       }
+
+      lastSupported = true;
+      lastUnsupportedUuid = null;
 
       if (data.rawTitle !== lastRawTitle || (bumperHoldRemaining === 0 && lastEmittedMeta?.raw !== data.rawTitle)) {
         lastRawTitle = data.rawTitle;
@@ -318,17 +386,18 @@ export function createNowPlayingController({
         });
       }
     } finally {
-      if (consecutiveFailures < CONFIG.polling.maxConsecutiveFailures) {
+      if (
+        consecutiveFailures < CONFIG.polling.maxConsecutiveFailures &&
+        activeStation &&
+        lastUnsupportedUuid !== activeStation.stationuuid
+      ) {
         scheduleNext();
       }
     }
   }
 
   function onVisibilityChange() {
-    if (document.hidden) {
-      clearTimer();
-      cancelInFlight();
-    } else if (isPlaying && activeStation) {
+    if (!document.hidden && isPlaying && activeStation && lastUnsupportedUuid !== activeStation.stationuuid) {
       pollOnce();
     }
   }
@@ -344,21 +413,23 @@ export function createNowPlayingController({
       lastStationHeaders = null;
       lastEmittedMeta = null;
       bumperHoldRemaining = 0;
+      lastSupported = true;
+      lastUnsupportedUuid = null;
       clearTimer();
       cancelInFlight();
-      if (!document.hidden) {
-        pollOnce();
-      }
+      cancelAiInFlight();
+      pollOnce();
     },
     stop() {
       isPlaying = false;
       clearTimer();
       cancelInFlight();
+      cancelAiInFlight();
     },
     reclassify() {
-      if (activeStation && lastRawTitle !== null) {
-        processRawTitle(lastRawTitle, {
-          supported: true,
+      if (activeStation && (lastRawTitle !== null || !lastSupported)) {
+        processRawTitle(lastRawTitle || '', {
+          supported: lastSupported,
           stationHeaders: lastStationHeaders,
           forceEmit: true,
         });
@@ -367,12 +438,15 @@ export function createNowPlayingController({
     pushHlsMetadata(rawTitle) {
       if (!activeStation || !rawTitle || rawTitle === lastRawTitle) return;
       lastRawTitle = rawTitle;
+      lastSupported = true;
+      lastUnsupportedUuid = null;
       clearTimer();
       processRawTitle(rawTitle, { supported: true });
     },
     destroy() {
       clearTimer();
       cancelInFlight();
+      cancelAiInFlight();
       document.removeEventListener('visibilitychange', onVisibilityChange);
     },
   };

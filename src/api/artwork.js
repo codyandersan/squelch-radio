@@ -10,7 +10,7 @@ import { CONFIG } from '../config.js';
 import { createTtlCache } from '../utils/storage.js';
 import { normalizeForCompare, getStationInitials } from '../utils/textClean.js';
 
-const artworkCache = createTtlCache('signal_artwork_cache_v2', {
+const artworkCache = createTtlCache('signal_artwork_cache_v3', {
   ttlMs: CONFIG.cache.artworkTtlMs,
   maxEntries: CONFIG.cache.artworkMaxEntries,
 });
@@ -52,10 +52,13 @@ export function generateMonogramDataUrl(stationName) {
  */
 export function splitArtists(artistStr) {
   if (!artistStr) return [];
-  return artistStr
+  const tokens = artistStr
     .split(/\s*(?:,|&|\/|\band\b|\bfeat\.?\b|\bft\.?\b|\bwith\b|\bx\b)\s*/i)
     .map((s) => normalizeForCompare(s))
-    .filter((s) => s.length >= 2);
+    .filter(Boolean);
+  const longTokens = tokens.filter((s) => s.length >= 3);
+  if (longTokens.length > 0) return longTokens;
+  return tokens.length === 1 && tokens[0].length === 2 ? tokens : [];
 }
 
 /**
@@ -69,7 +72,7 @@ export function stripTitleDecorations(title) {
     .trim();
 }
 
-async function queryItunesOnce(term, expectedTitle, artistList) {
+async function queryItunesOnce(term, expectedTitle, artistList, { exactTitleOnly = false } = {}) {
   const itunesUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=song&limit=6`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 4500);
@@ -88,21 +91,35 @@ async function queryItunesOnce(term, expectedTitle, artistList) {
       const itemArtist = normalizeForCompare(item.artistName);
       const itemAlbum = normalizeForCompare(item.collectionName);
 
-      const titleOk =
-        (normTitle && (itemTitle.includes(normTitle) || normTitle.includes(itemTitle))) ||
-        (strippedNormTitle.length >= 4 &&
-          (itemTitle.includes(strippedNormTitle) || strippedNormTitle.includes(itemTitle)));
+      const titleOk = exactTitleOnly
+        ? Boolean(
+            (normTitle && itemTitle === normTitle) ||
+              (strippedNormTitle.length >= 4 && itemTitle === strippedNormTitle),
+          )
+        : Boolean(
+            (normTitle &&
+              (normTitle.length >= 4 && itemTitle.length >= 4
+                ? itemTitle.includes(normTitle) || normTitle.includes(itemTitle)
+                : itemTitle === normTitle)) ||
+              (strippedNormTitle.length >= 4 &&
+                itemTitle.length >= 4 &&
+                (itemTitle.includes(strippedNormTitle) || strippedNormTitle.includes(itemTitle))),
+          );
 
       if (!titleOk) return false;
       if (artistList.length === 0) return true;
 
       // Accept if ANY individual artist matches itemArtist OR itemAlbum (handles Bollywood "Film - Song" format!)
-      return artistList.some(
-        (a) =>
+      return artistList.some((a) => {
+        if (a.length < 3) {
+          return itemArtist === a || (itemAlbum && itemAlbum === a);
+        }
+        return (
           itemArtist.includes(a) ||
-          a.includes(itemArtist) ||
-          (itemAlbum && (itemAlbum.includes(a) || a.includes(itemAlbum))),
-      );
+          (itemArtist.length >= 3 && a.includes(itemArtist)) ||
+          (itemAlbum && (itemAlbum.includes(a) || (itemAlbum.length >= 3 && a.includes(itemAlbum))))
+        );
+      });
     });
 
     if (!match) return { error: false, match: null };
@@ -123,11 +140,11 @@ async function queryItunesOnce(term, expectedTitle, artistList) {
 
 /**
  * Multi-pass artwork lookup:
- *   Pass 1: full artist + title
+ *   Pass 1: full artist + title (iTunes 600x600 verified)
  *   Pass 2: primary artist + stripped title (fixes multi-artist & "(From Movie)" tracks)
- *   Pass 3: title-only (fixes Bollywood "Film - Song" like "MERE SANAM - HUE HAI TUM PE AASHIQ HUM")
- *   Pass 4: Worker fallback (Deezer -> MusicBrainz + CAA)
- *   Pass 5: Direct stream amgArtworkURL
+ *   Pass 3: title-only (exact match when artist is empty; fixes Bollywood "Film - Song")
+ *   Pass 4: Worker fallback (Deezer -> MusicBrainz + CAA, verified)
+ *   Pass 5: Direct stream amgArtworkURL (last resort — iHeart sometimes sends generic heart placeholder)
  */
 export async function lookupSongArtwork(artist, title, { workerBaseUrl, dataSaver = false, directArtUrl = '' } = {}) {
   if (dataSaver) return { status: 'skipped', artworkUrl: null, source: null };
@@ -153,7 +170,11 @@ export async function lookupSongArtwork(artist, title, { workerBaseUrl, dataSave
     queries.push({ term: `${primaryArtist} ${cleanTitle}`, verifyArtists: artists });
   }
   if (cleanTitle.length >= 4) {
-    queries.push({ term: cleanTitle, verifyArtists: artists.length > 0 ? artists : [] });
+    queries.push({
+      term: cleanTitle,
+      verifyArtists: artists.length > 0 ? artists : [],
+      exactTitleOnly: artists.length === 0,
+    });
   }
 
   const seenTerms = new Set();
@@ -162,7 +183,9 @@ export async function lookupSongArtwork(artist, title, { workerBaseUrl, dataSave
     if (!key || seenTerms.has(key)) continue;
     seenTerms.add(key);
 
-    const { error, match } = await queryItunesOnce(q.term, title, q.verifyArtists);
+    const { error, match } = await queryItunesOnce(q.term, title, q.verifyArtists, {
+      exactTitleOnly: Boolean(q.exactTitleOnly),
+    });
     if (error) networkError = true;
     if (match) {
       artworkCache.set(cacheKey, match);
@@ -190,8 +213,12 @@ export async function lookupSongArtwork(artist, title, { workerBaseUrl, dataSave
     }
   }
 
+  // Pass 5: Last-resort stream amgArtworkURL (iHeart can send a generic heart placeholder)
   if (directArtUrl && /^https:\/\//i.test(directArtUrl)) {
-    const result = { artworkUrl: directArtUrl, source: 'stream-icy', matchedArtist: artist, matchedTitle: title };
+    const upgradedDirect = directArtUrl
+      .replace(/fit\(\d+,\d+\)/gi, 'fit(600,600)')
+      .replace(/contain\(\d+,\d+\)/gi, 'contain(600,600)');
+    const result = { artworkUrl: upgradedDirect, source: 'stream-icy', matchedArtist: artist, matchedTitle: title };
     artworkCache.set(cacheKey, result);
     return { status: 'found', ...result };
   }

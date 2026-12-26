@@ -1,7 +1,6 @@
 /**
  * Now Playing Poster View — Swiss International Style + 1970s Two-Ink Gig Poster.
- * Supports 5 broadcast states ('song' | 'show' | 'ad' | 'talk' | 'live') + tappable
- * per-station classification override badge (Auto / Track / Show / Talk / Ad).
+ * Supports 5 broadcast states ('song' | 'show' | 'ad' | 'talk' | 'live').
  */
 
 import { CONFIG } from '../config.js';
@@ -28,7 +27,6 @@ export function renderNowPlayingPoster(state) {
   let imageUrl = stationThumb || '';
   let isLiveSong = false;
   let isRepeat = false;
-  const override = nowPlaying?.override || 'auto';
 
   if (offline) {
     headline = CONFIG.copy.offlineHeadline;
@@ -54,18 +52,18 @@ export function renderNowPlayingPoster(state) {
     if (nowPlaying.kind === 'song') {
       headline = nowPlaying.title || station.name;
       subline = nowPlaying.artist || station.name;
-      badge = player.status === 'playing' ? 'On air · Track' : 'Paused';
+      badge = player.status === 'playing' ? 'On air — Track' : 'Paused';
       if (nowPlaying.artworkUrl) imageUrl = nowPlaying.artworkUrl;
       isLiveSong = true;
     } else if (nowPlaying.kind === 'show') {
       headline = nowPlaying.title || station.name;
       subline = nowPlaying.artist || station.name;
-      badge = /(?:mini|mega)?mix\b/i.test(headline) ? 'On air · Mix' : 'On air · Show';
+      badge = /(?:mini|mega)?mix\b/i.test(headline) ? 'On air — Mix' : 'On air — Show';
       isRepeat = Boolean(nowPlaying.isRepeat);
     } else if (nowPlaying.kind === 'ad') {
       headline = CONFIG.copy.adHeadline;
       subline = CONFIG.copy.adSubline;
-      badge = 'On air · Ad';
+      badge = 'On air — Ad';
     } else if (nowPlaying.kind === 'talk') {
       headline = CONFIG.copy.talkHeadline;
       const safeTalkNote =
@@ -73,10 +71,14 @@ export function renderNowPlayingPoster(state) {
           ? ` (${nowPlaying.title})`
           : '';
       subline = `${CONFIG.copy.talkSubline}${safeTalkNote}`;
-      badge = 'On air · Talk';
+      badge = 'On air — Talk';
     } else if (nowPlaying.kind === 'live') {
       headline = nowPlaying.title || station.name;
       subline = nowPlaying.title ? station.name : CONFIG.copy.liveSubline;
+      badge = 'On air';
+    } else if (nowPlaying.reason === 'worker-unreachable') {
+      headline = station.name;
+      subline = 'Metadata service unreachable.';
       badge = 'On air';
     } else {
       headline = station.name;
@@ -114,7 +116,7 @@ export function renderNowPlayingPoster(state) {
       ].filter(Boolean)
     : ['No station loaded'];
 
-  const tagsLine = station?.tags?.length ? station.tags.slice(0, 4).join(' / ') : 'Radio • Ads Not Included';
+  const tagsLine = station?.tags?.length ? station.tags.slice(0, 4).join(' / ') : 'Ads not included';
   const monogramInitials = getStationInitials(station?.name || 'FM');
 
   const artHtml = imageUrl
@@ -122,8 +124,6 @@ export function renderNowPlayingPoster(state) {
     : station
       ? `<div class="poster-monogram" aria-hidden="true"><span>${escapeHtml(monogramInitials)}</span></div>`
       : `<div class="poster-art-empty" aria-hidden="true"><span>FM</span></div>`;
-
-  const overrideLabel = override !== 'auto' ? ` · ${override.charAt(0).toUpperCase()}${override.slice(1)}` : '';
 
   return `
     <section class="poster-stage" aria-label="Now Playing">
@@ -171,7 +171,7 @@ export function renderNowPlayingPoster(state) {
         <div class="poster-fineprint">
           <div class="fineprint-cell">
             <span class="fineprint-label">Stream</span>
-            <span class="fineprint-val">${escapeHtml(metaParts.join(' · '))}</span>
+            <span class="fineprint-val">${escapeHtml(metaParts.join(' / '))}</span>
           </div>
           <div class="fineprint-cell">
             <span class="fineprint-label">Tags</span>
@@ -208,7 +208,7 @@ export function renderNowPlayingPoster(state) {
         <button
           class="btn-transport btn-transport--icon ${isFavourite ? 'is-active' : ''}"
           data-action="toggle-fav"
-          aria-label="${isFavourite ? 'Remove from favourites' : 'Save to favourites'}"
+          aria-label="${isFavourite ? 'Remove from Saved' : 'Save station'}"
           aria-pressed="${isFavourite ? 'true' : 'false'}"
           ${!station ? 'disabled' : ''}
         >
@@ -248,12 +248,12 @@ export function renderListenModal(listenModal) {
   if (!listenModal) return '';
   const q = encodeURIComponent(listenModal.query || '');
   return `
-    <div class="modal-backdrop" data-action="close-listen-modal" role="dialog" aria-modal="true" aria-label="Open track in music service">
+    <div class="modal-backdrop" data-action="close-listen-modal" role="dialog" aria-modal="true" aria-labelledby="listen-modal-title">
       <div class="modal-card">
         <div class="modal-header">
           <div>
             <div class="modal-kicker">Listen on</div>
-            <h3 class="modal-title">${escapeHtml(listenModal.label || listenModal.query)}</h3>
+            <h3 id="listen-modal-title" class="modal-title">${escapeHtml(listenModal.label || listenModal.query)}</h3>
           </div>
           <button class="btn-icon-bare" data-action="close-listen-modal" aria-label="Close">
             ${ICONS.close}
@@ -330,8 +330,8 @@ export function exportShareCardPng({ headline, subline, stationName, metaLine, a
   ctx.font = '700 42px "IBM Plex Sans", "Noto Sans Devanagari", Arial, sans-serif';
   ctx.fillText((subline || '').slice(0, 42), 100, 1114);
   ctx.font = '600 28px "IBM Plex Sans", Arial, sans-serif';
-  ctx.fillText(`${stationName || ''}  ·  ${metaLine || ''}`.slice(0, 62), 100, 1178);
-  ctx.fillText('Radio • Ads Not Included', 100, 1236);
+  ctx.fillText(`${stationName || ''}  /  ${metaLine || ''}`.slice(0, 62), 100, 1178);
+  ctx.fillText('Ads not included', 100, 1236);
 
   return canvas.toDataURL('image/png');
 }

@@ -6,6 +6,7 @@
 import { readStorage, writeStorage } from '../utils/storage.js';
 
 const AI_CACHE_KEY = 'signal_ai_cache_v1';
+const AI_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 400;
 
 let memCache = null;
@@ -65,15 +66,26 @@ export async function classifyTitleWithAi({
   icyName = '',
   rawTitle = '',
   provider = 'auto',
+  signal,
 }) {
   const base = (workerBaseUrl || '').replace(/\/+$/, '');
   const trimmed = String(rawTitle || '').trim();
   if (!base || trimmed.length < 3) return null;
 
-  const cacheKey = `${provider}|${String(stationName || '').toLowerCase()}|${trimmed.toLowerCase()}`;
+  const tagsKey = (stationTags || [])
+    .slice(0, 5)
+    .map((t) => String(t).toLowerCase().trim())
+    .join(',');
+  const icyKey = String(icyName || '').toLowerCase().trim();
+  const cacheKey = `${provider}|${String(stationName || '').toLowerCase()}|${tagsKey}|${icyKey}|${trimmed.toLowerCase()}`;
   const cache = loadCache();
-  if (cache[cacheKey]) {
-    return { ...cache[cacheKey], fromCache: true };
+  const cached = cache[cacheKey];
+  if (cached) {
+    if (!cached.ts || Date.now() - cached.ts <= AI_CACHE_TTL_MS) {
+      return { ...cached, fromCache: true };
+    }
+    delete cache[cacheKey];
+    saveCache(cache);
   }
 
   try {
@@ -84,7 +96,7 @@ export async function classifyTitleWithAi({
       raw: trimmed.slice(0, 140),
       provider,
     });
-    const res = await fetch(`${base}/api/classify?${params.toString()}`);
+    const res = await fetch(`${base}/api/classify?${params.toString()}`, { signal });
     if (!res.ok) return null;
     const data = await res.json();
     if (!data || !data.ok || !data.kind) return null;
@@ -96,6 +108,7 @@ export async function classifyTitleWithAi({
       isRepeat: Boolean(data.isRepeat),
       artworkQuery: data.artworkQuery || '',
       provider: data.provider || provider,
+      ts: Date.now(),
     };
     cache[cacheKey] = entry;
     saveCache(cache);

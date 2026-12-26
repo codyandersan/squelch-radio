@@ -100,7 +100,8 @@ export function pickCuratedInk(seed = '') {
 
 /**
  * Clamp an RGB sample so it has punchy saturation and guaranteed contrast
- * against both #000000 and #F5F5F5. Returns null if the sample is too grey/muddy.
+ * against dark ink (#000000 / #111111) while staying distinct from light paper.
+ * Returns null if the sample is too grey/muddy.
  */
 export function clampInkColor(r, g, b) {
   let [h, s, l] = rgbToHsl(r, g, b);
@@ -111,9 +112,11 @@ export function clampInkColor(r, g, b) {
   // Boost slightly for print-ink vividness, cap extreme neon
   s = Math.max(0.45, Math.min(0.84, s));
 
-  // Binary search lightness so relative luminance sits comfortably between minLuminance and maxLuminance
-  // (This guarantees WCAG contrast >= ~4.2 against #000000 AND distinct separation from #F5F5F5)
-  let [cr, cg, cb] = hslToRgb(h, s, Math.max(0.32, Math.min(0.56, l)));
+  // Clamp starting lightness before iterating so relative luminance sits comfortably
+  // between minLuminance and maxLuminance (guaranteeing strong contrast against dark
+  // ink #000000 / #111111 while staying clearly distinct from light paper).
+  l = Math.max(0.32, Math.min(0.56, l));
+  let [cr, cg, cb] = hslToRgb(h, s, l);
   let lum = relativeLuminance(cr, cg, cb);
 
   for (let step = 0; step < 12; step++) {

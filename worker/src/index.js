@@ -59,7 +59,8 @@ export default {
     })();
 
     const effectiveOrigin = origin || refererOrigin;
-    if (!isOriginAllowed(effectiveOrigin, env)) {
+    const isStreamRoute = url.pathname === '/api/stream';
+    if (effectiveOrigin ? !isOriginAllowed(effectiveOrigin, env) : !isStreamRoute) {
       return jsonResponse({ error: 'Origin not allowed' }, 403, corsHeaders);
     }
 
@@ -85,7 +86,7 @@ export default {
       const ttl = parseInt(env.AI_CACHE_TTL || '604800', 10); // 7 days
       const timeoutMs = parseInt(env.AI_TIMEOUT_MS || '12000', 10);
       const cacheKey = new Request(
-        `https://cache.signal-radio.internal/ai?p=${encodeURIComponent(provider)}&s=${encodeURIComponent(station.toLowerCase())}&r=${encodeURIComponent(rawTitle.toLowerCase())}`,
+        `https://cache.signal-radio.internal/ai?p=${encodeURIComponent(provider)}&s=${encodeURIComponent(station.toLowerCase())}&t=${encodeURIComponent(tags.toLowerCase())}&i=${encodeURIComponent(icyName.toLowerCase())}&r=${encodeURIComponent(rawTitle.toLowerCase())}`,
       );
 
       const cached = await cache.match(cacheKey);
@@ -151,15 +152,50 @@ export default {
       const connectTimer = setTimeout(() => controller.abort(), 10000);
 
       try {
-        const upstream = await fetch(check.url.href, {
-          method: 'GET',
-          redirect: 'follow',
-          signal: controller.signal,
-          headers: {
-            'User-Agent': 'SignalRadio/1.0 (https://github.com/signal-radio)',
-            Accept: 'audio/*, application/vnd.apple.mpegurl, application/x-mpegURL, */*',
-          },
-        });
+        const MAX_REDIRECTS = 5;
+        let currentUrl = check.url;
+        let upstream = null;
+
+        for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+          upstream = await fetch(currentUrl.href, {
+            method: 'GET',
+            redirect: 'manual',
+            signal: controller.signal,
+            headers: {
+              'User-Agent': 'SquelchRadio/1.0 (https://github.com/codyandersan)',
+              Accept: 'audio/*, application/vnd.apple.mpegurl, application/x-mpegURL, */*',
+            },
+          });
+
+          if ([301, 302, 303, 307, 308].includes(upstream.status)) {
+            upstream.body?.cancel();
+            if (hop === MAX_REDIRECTS) {
+              clearTimeout(connectTimer);
+              return jsonResponse({ error: 'Too many redirects' }, 502, corsHeaders);
+            }
+            const location = upstream.headers.get('Location');
+            if (!location) {
+              clearTimeout(connectTimer);
+              return jsonResponse({ error: 'Redirect missing Location header' }, 502, corsHeaders);
+            }
+            let nextUrl;
+            try {
+              nextUrl = new URL(location, currentUrl.href).href;
+            } catch {
+              clearTimeout(connectTimer);
+              return jsonResponse({ error: 'Invalid redirect URL' }, 502, corsHeaders);
+            }
+            const nextCheck = validateTargetUrl(nextUrl, { allowedSchemes: ['http:', 'https:'] });
+            if (!nextCheck.ok) {
+              clearTimeout(connectTimer);
+              return jsonResponse({ error: `Blocked redirect: ${nextCheck.error}` }, 400, corsHeaders);
+            }
+            currentUrl = nextCheck.url;
+            continue;
+          }
+
+          break;
+        }
         clearTimeout(connectTimer);
 
         if (!upstream.ok || !upstream.body) {

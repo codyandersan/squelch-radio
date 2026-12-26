@@ -33,9 +33,9 @@ export function decodeIcyBytes(bytes) {
 export function parseIcyMetadataString(raw) {
   if (!raw) return { rawTitle: '', streamUrl: '', raw: '' };
 
-  // Match StreamTitle='...' up to the '; delimiter or end of string (handles apostrophes inside titles)
-  const titleMatch = raw.match(/StreamTitle='([\s\S]*?)'(?:;|$)/i);
-  const urlMatch = raw.match(/StreamUrl='([\s\S]*?)'(?:;|$)/i);
+  // Match StreamTitle='...' up to ';StreamUrl=, trailing ';, or end of string
+  const titleMatch = raw.match(/StreamTitle='([\s\S]*?)'(?=(?:;StreamUrl=|;\s*$|$))/i);
+  const urlMatch = raw.match(/StreamUrl='([\s\S]*?)'(?=(?:;\s*$|$))/i);
 
   const rawTitle = titleMatch ? titleMatch[1].trim() : '';
   const streamUrl = urlMatch ? urlMatch[1].trim() : '';
@@ -131,7 +131,7 @@ export async function fetchIcyMetadata(targetUrl, timeoutMs = 6000) {
       signal: controller.signal,
       headers: {
         'Icy-MetaData': '1',
-        'User-Agent': 'SignalRadio/1.0 (https://github.com/signal-radio)',
+        'User-Agent': 'SquelchRadio/1.0 (https://github.com/codyandersan)',
         Accept: '*/*',
       },
     });

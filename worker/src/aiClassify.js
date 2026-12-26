@@ -64,24 +64,36 @@ export function parseAiJsonResponse(rawText) {
   }
 }
 
-async function runCloudflareAi(userPrompt, env) {
+async function runCloudflareAi(userPrompt, env, timeoutMs = 10000) {
   const model = env.CF_AI_MODEL || DEFAULT_CF_MODEL;
-  const res = await env.AI.run(model, {
-    messages: [
-      { role: 'system', content: SYSTEM_PROMPT },
-      { role: 'user', content: userPrompt },
-    ],
-    max_tokens: 96,
-    temperature: 0,
+  let timer;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Cloudflare AI timed out')), timeoutMs);
   });
 
-  const content =
-    res?.response ||
-    res?.choices?.[0]?.message?.content ||
-    (typeof res === 'string' ? res : '');
-  const parsed = parseAiJsonResponse(content);
-  if (!parsed) throw new Error('Invalid JSON from Cloudflare AI');
-  return { ...parsed, provider: 'cloudflare', model };
+  try {
+    const res = await Promise.race([
+      env.AI.run(model, {
+        messages: [
+          { role: 'system', content: SYSTEM_PROMPT },
+          { role: 'user', content: userPrompt },
+        ],
+        max_tokens: 180,
+        temperature: 0,
+      }),
+      timeoutPromise,
+    ]);
+
+    const content =
+      res?.response ||
+      res?.choices?.[0]?.message?.content ||
+      (typeof res === 'string' ? res : '');
+    const parsed = parseAiJsonResponse(content);
+    if (!parsed) throw new Error('Invalid JSON from Cloudflare AI');
+    return { ...parsed, provider: 'cloudflare', model };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function callGeminiModel(model, userPrompt, apiKey, timeoutMs) {
@@ -98,7 +110,7 @@ async function callGeminiModel(model, userPrompt, apiKey, timeoutMs) {
         contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
         generationConfig: {
           temperature: 0,
-          maxOutputTokens: 96,
+          maxOutputTokens: 180,
           responseMimeType: 'application/json',
         },
       }),
@@ -119,7 +131,7 @@ async function callGeminiModel(model, userPrompt, apiKey, timeoutMs) {
   }
 }
 
-async function runGeminiAi(userPrompt, env, timeoutMs = 12000) {
+async function runGeminiAi(userPrompt, env, timeoutMs = 10000) {
   const apiKey = String(env.GEMINI_API_KEY || '').trim();
   const primary = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
   const models = primary === DEFAULT_GEMINI_MODEL ? [primary, 'gemini-3.1-flash-lite'] : [primary];
@@ -136,7 +148,7 @@ async function runGeminiAi(userPrompt, env, timeoutMs = 12000) {
   throw lastErr || new Error('Gemini failed');
 }
 
-export async function classifyWithAi(input, env = {}, timeoutMs = 5000) {
+export async function classifyWithAi(input, env = {}, timeoutMs = 10000) {
   const status = getAiStatus(env);
   const requested = ['cloudflare', 'gemini', 'auto'].includes(input.provider) ? input.provider : 'auto';
   const userPrompt = buildCompactUserPrompt(input);
@@ -153,7 +165,7 @@ export async function classifyWithAi(input, env = {}, timeoutMs = 5000) {
   for (const p of order) {
     if (p === 'cloudflare' && status.cloudflare.configured) {
       try {
-        return { ok: true, ...(await runCloudflareAi(userPrompt, env)) };
+        return { ok: true, ...(await runCloudflareAi(userPrompt, env, timeoutMs)) };
       } catch (err) {
         lastError = err?.message || 'Cloudflare AI failed';
       }

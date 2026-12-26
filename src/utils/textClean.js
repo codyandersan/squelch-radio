@@ -93,7 +93,10 @@ export function matchesStationIdentity(candidate, stationName = '', icyName = ''
 
     const refSet = new Set(refTokens);
     const matched = candTokens.filter((t) => refSet.has(t));
-    if (matched.length === candTokens.length && (matched.length >= 2 || matched[0].length >= 3)) {
+    if (
+      matched.length === candTokens.length &&
+      (matched.length >= 2 || (refTokens.length === 1 && matched[0].length >= 3))
+    ) {
       return true;
     }
 
@@ -135,23 +138,29 @@ export function extractStructuredIcy(raw) {
     return { text, songSpot: '', length: '', amgArtworkUrl: '', isStructured: false };
   }
 
-  const titleAttr = text.match(/(?:^|[,\s-])(?:title|text)="([^"]+)"/i);
-  const artistAttr = text.match(/(?:^|[,\s-])artist="([^"]+)"/i);
+  const titleAttr = text.match(/(?:^|[,\s;-])(?:title|text)="([^"]+)"/i);
+  const artistAttr = text.match(/(?:^|[,\s;-])artist="([^"]+)"/i);
   const prefixArtist = text.match(/^([^"=]+?)\s*[-–—]\s*(?:text|title)="/i);
   const spotMatch = text.match(/song_spot="([A-Z])"/i);
   const lenMatch = text.match(/\blength="(\d{2}:\d{2}:\d{2})"/i);
   const artMatch = text.match(/amgArtworkURL="(https?:\/\/[^"]+)"/i);
 
   const extractedTitle = titleAttr ? titleAttr[1].trim() : '';
-  const extractedArtist = (artistAttr ? artistAttr[1] : prefixArtist ? prefixArtist[1] : '').trim();
+  const rawArtist = (artistAttr ? artistAttr[1] : prefixArtist ? prefixArtist[1] : '').trim();
+  const extractedArtist = rawArtist && !/^[-–—]+$/.test(rawArtist) ? rawArtist : '';
 
   let cleanedText = '';
-  if (extractedTitle && extractedArtist && extractedArtist !== '-') {
+  if (extractedTitle && extractedArtist) {
     cleanedText = `${extractedArtist} - ${extractedTitle}`;
   } else if (extractedTitle) {
     cleanedText = extractedTitle;
   } else {
-    cleanedText = text.replace(/,?\s*\b[a-zA-Z_][a-zA-Z0-9_]*="[^"]*"/g, '').replace(/^[\s\-–—]+|[\s\-–—]+$/g, '').trim();
+    cleanedText = text
+      .replace(/,?\s*\b[a-zA-Z_][a-zA-Z0-9_]*="(?=[a-zA-Z_][a-zA-Z0-9_]*=")/g, ' ')
+      .replace(/,?\s*\b[a-zA-Z_][a-zA-Z0-9_]*="[^"]*"/g, '')
+      .replace(/\b[A-Z]"\s*$/g, '')
+      .replace(/^[\s,;:\-–—]+|[\s,;:\-–—]+$/g, '')
+      .trim();
   }
 
   return {
@@ -201,7 +210,11 @@ export function parseTrackString(cleaned) {
     .filter(Boolean);
 
   if (parts.length >= 2) {
-    return { artist: parts[0], title: parts[1], hasArtistTitleShape: true };
+    return {
+      artist: parts[0],
+      title: parts[1],
+      hasArtistTitleShape: true,
+    };
   }
 
   const colonIdx = cleaned.indexOf(' : ');
@@ -356,7 +369,7 @@ export function classifyBroadcast({
   }
 
   // 2. Explicit ad-insertion markers: zero-length spot block, song_spot="F"/"T", or Spot Block Start/End
-  if (structured.length === '00:00:00' || /\bspot\s+block\b/i.test(cleaned)) {
+  if ((structured.length === '00:00:00' && structured.songSpot !== 'M') || /\bspot\s+block\b/i.test(cleaned)) {
     return { kind: 'ad', reason: 'spot-block-marker', artist: '', title: '', isRepeat: false, structured };
   }
   if ((structured.songSpot === 'F' || structured.songSpot === 'T') && artworkStatus !== 'found') {
@@ -395,7 +408,7 @@ export function classifyBroadcast({
   }
 
   // 5. Ad/corporate advertiser check (e.g. "Topdog Technologies, Inc - Topdog Technologies, Inc")
-  if (artworkStatus !== 'found' && isAdText(cleaned)) {
+  if (artworkStatus !== 'found' && structured.songSpot !== 'M' && isAdText(cleaned)) {
     return { kind: 'ad', reason: 'ad-or-corporate-pattern', artist: '', title: '', isRepeat: false, structured };
   }
 
@@ -450,7 +463,7 @@ export function classifyBroadcast({
     }
 
     const talkKw = matchesStrictTalkKeyword(cleaned);
-    if (talkKw && artworkStatus !== 'found') {
+    if (talkKw && artworkStatus !== 'found' && structured.songSpot !== 'M') {
       return { kind: 'talk', reason: `keyword:${talkKw}`, artist: '', title: cleaned, isRepeat: false, structured };
     }
 
@@ -458,8 +471,8 @@ export function classifyBroadcast({
       kind: 'song',
       reason: artworkStatus === 'found' ? 'artist-title-with-art' : 'artist-title-shape',
       artist: parsed.artist,
-      title: parsed.title,
-      isRepeat: false,
+      title: stripRepeat(parsed.title),
+      isRepeat,
       structured,
     };
   }
@@ -470,12 +483,12 @@ export function classifyBroadcast({
   }
 
   const talkKw = matchesStrictTalkKeyword(cleaned);
-  if (talkKw && artworkStatus !== 'found') {
+  if (talkKw && artworkStatus !== 'found' && structured.songSpot !== 'M') {
     return { kind: 'talk', reason: `keyword:${talkKw}`, artist: '', title: cleaned, isRepeat: false, structured };
   }
 
   if (artworkStatus === 'found') {
-    return { kind: 'song', reason: 'unsplit-rescued-by-art', artist: '', title: cleaned, isRepeat: false, structured };
+    return { kind: 'song', reason: 'unsplit-rescued-by-art', artist: '', title: stripRepeat(cleaned), isRepeat, structured };
   }
 
   return {

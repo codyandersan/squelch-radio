@@ -24,6 +24,7 @@ export const CONFIG = {
 
   polling: {
     intervalMs: 15_000,
+    backgroundIntervalMs: 35_000,
     maxConsecutiveFailures: 4,
     backoffMultiplier: 2,
     maxBackoffMs: 120_000,
@@ -124,7 +125,7 @@ export const CONFIG = {
       '#D94E8F',
       '#4EA832',
       '#E0631E',
-      '#7C5CDB',
+      '#9072E8',
     ],
     minLuminance: 0.16,
     maxLuminance: 0.56,

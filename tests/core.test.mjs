@@ -252,3 +252,40 @@ test('Worker AI classifier JSON parser and provider status check', () => {
   assert.equal(st.gemini.configured, true);
   assert.equal(st.available, true);
 });
+
+test('Regression: KIIS FM live song_spot="M", talk-keyword song rescue, and single-token station identity', () => {
+  // Real live KIIS FM ICY payload
+  const liveTrack = classifyBroadcast({
+    raw: 'Rihanna - text="Where Have You Been?" song_spot="M" MediaBaseId="1838510" amgArtworkURL="https://i.iheart.com/v3/catalog/track/15916615?ops=fit(200,200),format(%22jpeg%22)" length="00:04:02"',
+    stationName: '102.7 KIIS FM Los Angeles',
+    icyName: '102.7 KIIS-FM Los Angeles',
+    stationTags: ['hits', 'pop', 'top 40'],
+  });
+  assert.equal(liveTrack.kind, 'song');
+  assert.equal(liveTrack.artist, 'Rihanna');
+  assert.equal(liveTrack.title, 'Where Have You Been?');
+  assert.equal(liveTrack.structured.songSpot, 'M');
+
+  // song_spot="M" with missing length="00:00:00" and talk keyword in title must remain a song
+  const kwSong = classifyBroadcast({
+    raw: 'The Neighbourhood - text="Sweater Weather" song_spot="M" length="00:00:00"',
+    stationName: '102.7 KIIS FM Los Angeles',
+    stationTags: ['hits', 'pop'],
+  });
+  assert.equal(kwSong.kind, 'song');
+  assert.equal(kwSong.title, 'Sweater Weather');
+
+  // Single common word matching one token of a multi-word station name must not be treated as station ID
+  const singleWord = classifyBroadcast({
+    raw: 'Gold',
+    stationName: 'Gold FM Classic Hits',
+    stationTags: ['oldies', 'pop'],
+    artworkStatus: 'found',
+  });
+  assert.equal(singleWord.kind, 'song');
+});
+
+test('Regression: parseIcyMetadataString preserves inner apostrophe before ;StreamUrl=', () => {
+  const parsed = parseIcyMetadataString("StreamTitle='Don't Stop Believin'';StreamUrl='';");
+  assert.equal(parsed.rawTitle, "Don't Stop Believin'");
+});

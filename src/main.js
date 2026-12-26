@@ -102,6 +102,18 @@ const state = {
 
 let searchAbort = null;
 let toastTimer = null;
+let suppressNextRender = false;
+let retintSeq = 0;
+let lastModalTrigger = null;
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 function syncBrowserHistory({ push = false, stationUuid = null } = {}) {
   try {
@@ -144,7 +156,7 @@ function renderToast() {
 function applyTheme() {
   document.documentElement.setAttribute('data-theme', state.theme);
   const metaTheme = document.querySelector('meta[name="theme-color"]');
-  if (metaTheme) metaTheme.setAttribute('content', '#000000');
+  if (metaTheme) metaTheme.setAttribute('content', state.theme === 'dark' ? '#141414' : '#f5f5f5');
 }
 
 function isFavourite(stationuuid) {
@@ -166,16 +178,18 @@ function pushRecent(station) {
 }
 
 async function retintFromVisual(imageUrl, seed) {
+  const seq = ++retintSeq;
   const hex = state.dataSaver
     ? pickCuratedInk(seed)
     : await sampleInkFromImageUrl(imageUrl, seed);
+  if (seq !== retintSeq) return;
   state.accentHex = hex;
   applyAccentInk(hex);
 }
 
 async function refreshAiStatus() {
   state.aiStatus = await fetchAiStatus(state.workerUrl);
-  render();
+  if (state.activeTab === 'settings') render();
 }
 
 // Now-Playing metadata controller
@@ -192,7 +206,9 @@ const nowPlayingCtrl = createNowPlayingController({
       state.knownTracks[meta.stationuuid] = display;
 
       const prev = state.songHistory[0];
-      if (!prev || prev.title !== meta.title || prev.artist !== meta.artist) {
+      const sameTitle = (prev?.title || '').toLowerCase() === (meta.title || '').toLowerCase();
+      const sameArtist = (prev?.artist || '').toLowerCase() === (meta.artist || '').toLowerCase();
+      if (!prev || !sameTitle || !sameArtist) {
         state.songHistory = [
           {
             title: meta.title,
@@ -251,7 +267,7 @@ const nowPlayingCtrl = createNowPlayingController({
       });
     }
 
-    render();
+    if (!document.hidden) render();
   },
 });
 
@@ -269,7 +285,7 @@ const player = createAudioPlayer({
       nowPlayingCtrl.stop();
     }
 
-    render();
+    if (!suppressNextRender) render();
   },
   onHlsMetadata: (rawTitle) => {
     nowPlayingCtrl.pushHlsMetadata(rawTitle);
@@ -314,7 +330,7 @@ function playStation(station) {
         album: 'SQUELCH',
         artworkUrl: (state.nowPlaying?.kind === 'song' && state.nowPlaying.artworkUrl) || thumb,
       });
-      render();
+      if (!document.hidden) render();
     })
     .catch(() => {});
 }
@@ -330,7 +346,8 @@ function stepStation(delta) {
 
 async function loadStations() {
   if (searchAbort) searchAbort.abort();
-  searchAbort = new AbortController();
+  const controller = new AbortController();
+  searchAbort = controller;
 
   state.loadingStations = true;
   state.stationsError = '';
@@ -343,9 +360,10 @@ async function loadStations() {
         if (!navigator.geolocation) return reject(new Error('Geolocation is unavailable in this browser.'));
         navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 8000 });
       });
+      if (controller.signal.aborted) return;
       state.stations = await findStationsNear(pos.coords.latitude, pos.coords.longitude, {
         countrycode: f.countrycode,
-        signal: searchAbort.signal,
+        signal: controller.signal,
         dataSaver: state.dataSaver,
       });
     } else {
@@ -364,17 +382,20 @@ async function loadStations() {
           bitrateMin: f.bitrateMin,
           order: orderMap[f.preset] || 'clickcount',
         },
-        { signal: searchAbort.signal, dataSaver: state.dataSaver },
+        { signal: controller.signal, dataSaver: state.dataSaver },
       );
     }
+    if (controller.signal.aborted) return;
     if (state.stations.length > 0) writeStorage('signal_last_stations_v1', state.stations.slice(0, 40));
     state.dialIndex = 0;
   } catch (err) {
-    if (err?.name === 'AbortError') return;
+    if (err?.name === 'AbortError' || controller.signal.aborted) return;
     state.stationsError = err?.message || 'Could not reach Radio Browser servers.';
   } finally {
-    state.loadingStations = false;
-    render();
+    if (!controller.signal.aborted) {
+      state.loadingStations = false;
+      render();
+    }
   }
 }
 
@@ -414,7 +435,7 @@ function render() {
         <header class="masthead">
           <div class="masthead-brand">
             <span class="brand-mark">SQUELCH</span>
-            <span class="brand-sub">Radio • Ads Not Included</span>
+            <span class="brand-sub">Ads not included</span>
           </div>
           <div class="masthead-actions">
             ${state.dataSaver ? `<span class="badge-mini">Data saver</span>` : ''}
@@ -449,12 +470,12 @@ function render() {
           Now playing
         </button>
         <button class="dock-btn ${state.mobilePanel === 'panel' ? 'is-active' : ''}" data-action="mobile-panel" data-panel="panel">
-          Stations &amp; tools
+          Stations
         </button>
       </nav>
     </div>
     ${renderListenModal(state.listenModal)}
-    <div id="signal-toast" class="signal-toast ${state.toast ? 'is-visible' : ''}" role="status" aria-live="polite">${state.toast}</div>
+    <div id="signal-toast" class="signal-toast ${state.toast ? 'is-visible' : ''}" role="status" aria-live="polite">${escapeHtml(state.toast)}</div>
   `;
 }
 
@@ -503,7 +524,7 @@ appEl.addEventListener('click', async (e) => {
         showToast('Removed from Saved.');
       } else {
         state.favourites = [s, ...state.favourites];
-        showToast('Saved to Favourites.');
+        showToast('Saved station.');
       }
       writeStorage('signal_favs_v1', state.favourites);
       render();
@@ -534,17 +555,26 @@ appEl.addEventListener('click', async (e) => {
       break;
     }
     case 'open-listen-modal': {
+      lastModalTrigger = btn;
       state.listenModal = {
         query: btn.dataset.query || '',
         label: btn.dataset.label || btn.dataset.query || '',
       };
       render();
+      appEl.querySelector('.modal-card a, .modal-card button')?.focus();
       break;
     }
     case 'close-listen-modal': {
       if (btn.classList.contains('modal-backdrop') && e.target !== btn) break;
       state.listenModal = null;
       render();
+      const restoreTarget = lastModalTrigger;
+      lastModalTrigger = null;
+      if (restoreTarget && restoreTarget.isConnected) {
+        restoreTarget.focus();
+      } else {
+        appEl.querySelector('[data-action="open-listen-modal"]')?.focus();
+      }
       break;
     }
     case 'export-poster-card': {
@@ -563,12 +593,12 @@ appEl.addEventListener('click', async (e) => {
           ? np.artist
           : np?.kind === 'ad'
             ? CONFIG.copy.adSubline
-            : s?.name || 'Radio • Ads Not Included';
+            : s?.name || 'Ads not included';
       const dataUrl = exportShareCardPng({
         headline,
         subline,
         stationName: s?.name || 'SQUELCH',
-        metaLine: [s?.countrycode, s?.codec, s?.bitrate ? `${s.bitrate} kbps` : null].filter(Boolean).join(' · '),
+        metaLine: [s?.countrycode, s?.codec, s?.bitrate ? `${s.bitrate} kbps` : null].filter(Boolean).join(' / '),
         accentHex: state.accentHex,
       });
       const a = document.createElement('a');
@@ -686,7 +716,7 @@ appEl.addEventListener('click', async (e) => {
       a.download = `squelch-favourites-${new Date().toISOString().slice(0, 10)}.json`;
       a.click();
       URL.revokeObjectURL(url);
-      showToast('Favourites exported.');
+      showToast('Saved stations exported.');
       break;
     }
     case 'clear-recent':
@@ -778,7 +808,18 @@ function updateDialDomInPlace(idx) {
 appEl.addEventListener('input', (e) => {
   const el = e.target;
   if (el.dataset.action === 'set-volume') {
-    player.setVolume(Number(el.value));
+    const val = Number(el.value);
+    suppressNextRender = true;
+    try {
+      player.setVolume(val);
+    } finally {
+      suppressNextRender = false;
+    }
+    const muteBtn = appEl.querySelector('[data-action="toggle-mute"]');
+    if (muteBtn) {
+      muteBtn.setAttribute('aria-label', state.player.muted ? 'Unmute' : 'Mute');
+      muteBtn.innerHTML = state.player.muted || state.player.volume === 0 ? ICONS.mute : ICONS.volume;
+    }
   } else if (el.dataset.action === 'scrub-dial') {
     const idx = Math.round(Number(el.value));
     state.dialIndex = idx;
@@ -791,13 +832,22 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && state.listenModal) {
     state.listenModal = null;
     render();
+    const restoreTarget = lastModalTrigger;
+    lastModalTrigger = null;
+    if (restoreTarget && restoreTarget.isConnected) {
+      restoreTarget.focus();
+    } else {
+      appEl.querySelector('[data-action="open-listen-modal"]')?.focus();
+    }
     return;
   }
 
-  const tag = document.activeElement?.tagName;
+  const activeEl = document.activeElement;
+  const tag = activeEl?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
   if (e.code === 'Space') {
+    if (tag === 'BUTTON' || tag === 'A' || activeEl?.getAttribute?.('role') === 'button') return;
     e.preventDefault();
     player.togglePlay();
   } else if (e.key === 'm' || e.key === 'M') {
@@ -836,12 +886,26 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('online', () => {
   state.offline = false;
   showToast('Back online.');
+  if (state.player.status === 'dead-air' && state.player.station) {
+    player.retry();
+  }
   render();
 });
 window.addEventListener('offline', () => {
   state.offline = true;
   render();
 });
+
+// Visibility / wake catch-up
+function handleResumeVisible() {
+  if (document.hidden) return;
+  player.checkSleepTimer();
+  player.syncStats();
+  state.stats = readStorage('signal_stats_v1', {});
+  render();
+}
+document.addEventListener('visibilitychange', handleResumeVisible);
+window.addEventListener('pageshow', handleResumeVisible);
 
 // Bootstrap
 async function boot() {

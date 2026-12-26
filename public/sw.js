@@ -1,15 +1,17 @@
-const SHELL_CACHE = 'squelch-shell-v1';
+const SHELL_CACHE = 'squelch-shell-v2';
 const SHELL_ASSETS = [
   '/',
-  '/index.html',
-  '/manifest.webmanifest', '/favicon.svg',
-  '/icons/icon-192.svg',
-  '/icons/icon-512.svg',
+  '/manifest.webmanifest',
+  '/favicon.svg',
+  '/icons/apple-touch-icon.png',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+  '/icons/icon-512-maskable.png',
 ];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL_ASSETS)).then(() => self.skipWaiting()),
+    caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL_ASSETS)),
   );
 });
 
@@ -41,11 +43,13 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(SHELL_CACHE).then((c) => c.put('/index.html', copy));
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(SHELL_CACHE).then((c) => c.put('/index.html', copy));
+          }
           return res;
         })
-        .catch(() => caches.match('/index.html')),
+        .catch(() => caches.match('/index.html').then((r) => r || caches.match('/'))),
     );
     return;
   }

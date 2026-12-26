@@ -24,18 +24,19 @@ function renderMiniStationList(list, activeUuid, dataSaver, emptyText) {
     <ol class="station-list">
       ${list
         .map((s, i) => {
+          const isCurrent = s.stationuuid === activeUuid;
           const externalThumb = dataSaver ? '' : upgradeThumbnailUrl(s.favicon);
           const initials = getStationInitials(s.name);
           const thumbHtml = externalThumb
             ? `<img class="station-thumb" src="${escapeHtml(externalThumb)}" alt="" loading="lazy" data-monogram="${escapeHtml(initials)}" onerror="window.__signalSwapThumbMonogram(this)" onload="if(this.naturalWidth<16||this.naturalHeight<16)window.__signalSwapThumbMonogram(this)" />`
             : `<span class="thumb-monogram" aria-hidden="true">${escapeHtml(initials)}</span>`;
           return `
-            <li class="station-row ${s.stationuuid === activeUuid ? 'is-current' : ''}">
-              <button class="station-row-btn" data-action="play-station" data-uuid="${escapeHtml(s.stationuuid)}">
+            <li class="station-row ${isCurrent ? 'is-current' : ''}">
+              <button class="station-row-btn" data-action="play-station" data-uuid="${escapeHtml(s.stationuuid)}" aria-current="${isCurrent ? 'true' : 'false'}">
                 <span class="station-index">${String(i + 1).padStart(2, '0')}</span>
                 <span class="station-info">
                   <span class="station-name">${escapeHtml(formatDisplayStationName(s.name))}</span>
-                  <span class="station-meta">${escapeHtml([s.countrycode || 'Intl', s.codec, s.bitrate ? `${s.bitrate}k` : null].filter(Boolean).join(' · '))}</span>
+                  <span class="station-meta">${escapeHtml([s.countrycode || 'Intl', s.codec, s.bitrate ? `${s.bitrate}k` : null].filter(Boolean).join(' / '))}</span>
                 </span>
                 <span class="station-thumb-box">
                   ${thumbHtml}
@@ -66,10 +67,10 @@ export function renderLibraryView(state) {
         </div>
       </div>
 
-      ${renderMiniStationList(favourites, activeUuid, dataSaver, 'No favourites yet. Tap the heart on any station.')}
+      ${renderMiniStationList(favourites, activeUuid, dataSaver, 'No saved stations yet. Tap the heart on any station.')}
 
       <div class="subview-header subview-header--spaced">
-        <h2>Recently played (${recent.length})</h2>
+        <h2>Recent (${recent.length})</h2>
         ${recent.length ? `<button class="btn-outline" data-action="clear-recent">Clear</button>` : ''}
       </div>
 
@@ -91,7 +92,7 @@ export function renderHistoryView(state) {
             <span class="history-time">${escapeHtml(time)}</span>
             <div>
               <div class="history-title">${escapeHtml(item.title)}</div>
-              <div class="history-sub">${escapeHtml(item.artist)} · ${escapeHtml(item.stationName)}</div>
+              <div class="history-sub">${escapeHtml(item.artist)} / ${escapeHtml(item.stationName)}</div>
             </div>
           </div>
           <button
@@ -121,7 +122,7 @@ export function renderHistoryView(state) {
   return `
     <div class="subview-panel">
       <div class="subview-header">
-        <h2>Session track log (${songHistory.length})</h2>
+        <h2>Track log (${songHistory.length})</h2>
         ${songHistory.length ? `<button class="btn-outline" data-action="clear-history">Clear</button>` : ''}
       </div>
 
@@ -132,7 +133,7 @@ export function renderHistoryView(state) {
       }
 
       <div class="subview-header subview-header--spaced">
-        <h2>Listening stats (14 days · ${totalMins} min)</h2>
+        <h2>Listening stats (14 days / ${totalMins} min)</h2>
       </div>
       <div class="stats-chart" role="img" aria-label="Daily listening minutes for the last 14 days">
         ${days
@@ -251,13 +252,13 @@ export function renderSettingsView(state) {
         <div><dt>Space</dt><dd>Play / Pause</dd></div>
         <div><dt>M</dt><dd>Mute / Unmute</dd></div>
         <div><dt>[ / ]</dt><dd>Previous / Next station</dd></div>
-        <div><dt>F</dt><dd>Toggle favourite</dd></div>
+        <div><dt>F</dt><dd>Save station</dd></div>
         <div><dt>/</dt><dd>Focus search</dd></div>
         <div><dt>D</dt><dd>Toggle dark mode</dd></div>
       </dl>
 
       <footer class="tools-colophon">
-        <span>Built with ♥ by <a href="https://github.com/codyandersan" target="_blank" rel="noopener noreferrer">@prakhartri</a></span>
+        <span>Built with ${ICONS.heartSmall} by <a href="https://github.com/codyandersan" target="_blank" rel="noopener noreferrer">@codyandersan</a></span>
         <span>Directory powered by <a href="https://www.radio-browser.info/" target="_blank" rel="noopener noreferrer">Radio Browser</a></span>
       </footer>
     </div>
