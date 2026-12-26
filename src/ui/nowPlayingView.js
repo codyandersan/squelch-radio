@@ -18,7 +18,14 @@ function escapeHtml(str) {
 const RAW_ATTR_GUARD = /\b[a-zA-Z_]{2,24}\s*=\s*["'][^"']*["']/;
 
 export function renderNowPlayingPoster(state) {
-  const { player, nowPlaying, stationThumb, isFavourite, offline } = state;
+  const {
+    player,
+    nowPlaying,
+    stationThumb,
+    isFavourite,
+    offline,
+    stationOverride = 'auto',
+  } = state;
   const station = player.station;
 
   let headline = CONFIG.copy.idleHeadline;
@@ -27,6 +34,7 @@ export function renderNowPlayingPoster(state) {
   let imageUrl = stationThumb || '';
   let isLiveSong = false;
   let isRepeat = false;
+  let canFlagMeta = false;
 
   if (offline) {
     headline = CONFIG.copy.offlineHeadline;
@@ -49,21 +57,32 @@ export function renderNowPlayingPoster(state) {
     subline = player.errorDetail || CONFIG.copy.bufferingSubline;
     badge = 'Buffering';
   } else if (nowPlaying && nowPlaying.stationuuid === station.stationuuid) {
-    if (nowPlaying.kind === 'song') {
+    const isPlayingNow = player.status === 'playing';
+    if (nowPlaying.reason === 'worker-unreachable') {
+      headline = station.name;
+      subline = 'Metadata service unreachable.';
+      badge = isPlayingNow ? 'On air' : 'Paused';
+    } else if (nowPlaying.kind === 'song') {
       headline = nowPlaying.title || station.name;
       subline = nowPlaying.artist || station.name;
-      badge = player.status === 'playing' ? 'On air — Track' : 'Paused';
+      badge = isPlayingNow ? 'On air — Track' : 'Paused';
       if (nowPlaying.artworkUrl) imageUrl = nowPlaying.artworkUrl;
       isLiveSong = true;
     } else if (nowPlaying.kind === 'show') {
       headline = nowPlaying.title || station.name;
       subline = nowPlaying.artist || station.name;
-      badge = /(?:mini|mega)?mix\b/i.test(headline) ? 'On air — Mix' : 'On air — Show';
+      badge = isPlayingNow
+        ? /(?:mini|mega)?mix\b/i.test(headline)
+          ? 'On air — Mix'
+          : 'On air — Show'
+        : 'Paused';
       isRepeat = Boolean(nowPlaying.isRepeat);
+      canFlagMeta = true;
     } else if (nowPlaying.kind === 'ad') {
       headline = CONFIG.copy.adHeadline;
       subline = CONFIG.copy.adSubline;
-      badge = 'On air — Ad';
+      badge = isPlayingNow ? 'On air — Ad' : 'Paused';
+      canFlagMeta = true;
     } else if (nowPlaying.kind === 'talk') {
       headline = CONFIG.copy.talkHeadline;
       const safeTalkNote =
@@ -71,19 +90,18 @@ export function renderNowPlayingPoster(state) {
           ? ` (${nowPlaying.title})`
           : '';
       subline = `${CONFIG.copy.talkSubline}${safeTalkNote}`;
-      badge = 'On air — Talk';
+      badge = isPlayingNow ? 'On air — Talk' : 'Paused';
+      canFlagMeta = true;
     } else if (nowPlaying.kind === 'live') {
       headline = nowPlaying.title || station.name;
       subline = nowPlaying.title ? station.name : CONFIG.copy.liveSubline;
-      badge = 'On air';
-    } else if (nowPlaying.reason === 'worker-unreachable') {
-      headline = station.name;
-      subline = 'Metadata service unreachable.';
-      badge = 'On air';
+      badge = isPlayingNow ? 'On air' : 'Paused';
+      canFlagMeta = true;
     } else {
       headline = station.name;
       subline = CONFIG.copy.noMetaSubline;
-      badge = 'On air';
+      badge = isPlayingNow ? 'On air' : 'Paused';
+      canFlagMeta = true;
     }
   } else {
     headline = station.name;
@@ -131,9 +149,10 @@ export function renderNowPlayingPoster(state) {
         <div class="poster-badge-group">
           <span class="poster-badge ${player.status === 'playing' ? 'is-live' : ''}">${escapeHtml(badge)}</span>
           ${isRepeat ? `<span class="poster-sleep-pill">Repeat</span>` : ''}
+          ${station && stationOverride !== 'auto' ? `<button type="button" class="poster-override-pill" data-action="open-override-modal" aria-label="Change manual override">Manual: ${escapeHtml(stationOverride.charAt(0).toUpperCase() + stationOverride.slice(1))}</button>` : ''}
         </div>
         <span class="poster-strip-right">
-          ${sleepRemainingMin ? `<span class="poster-sleep-pill">Sleep ${sleepRemainingMin}m</span>` : ''}
+          ${sleepRemainingMin !== null ? `<span class="poster-sleep-pill">${player.sleepFading ? 'Fading' : `Sleep ${sleepRemainingMin}m`}</span>${sleepRemainingMin <= 1 || player.sleepFading ? `<button class="sleep-extend-btn" data-action="extend-sleep" aria-label="Extend sleep timer by 15 minutes">+15 min</button>` : ''}` : ''}
           ${station ? escapeHtml(station.name) : 'SQUELCH'}
         </span>
       </div>
@@ -164,7 +183,9 @@ export function renderNowPlayingPoster(state) {
                   ${ICONS.external}
                   <span>Listen on</span>
                 </button>`
-              : ''
+              : canFlagMeta
+                ? `<button type="button" class="btn-listen-on btn-flag-meta" data-action="open-override-modal" aria-label="Flag or override classification" title="Flag or override classification">${ICONS.flag}<span>Flag</span></button>`
+                : ''
           }
         </div>
 
@@ -244,9 +265,10 @@ export function renderNowPlayingPoster(state) {
   `;
 }
 
-export function renderListenModal(listenModal) {
+export function renderListenModal(listenModal, releaseInfo = null) {
   if (!listenModal) return '';
   const q = encodeURIComponent(listenModal.query || '');
+  const discogsUrl = releaseInfo?.discogsUrl || `https://www.discogs.com/search/?q=${q}&type=release`;
   return `
     <div class="modal-backdrop" data-action="close-listen-modal" role="dialog" aria-modal="true" aria-labelledby="listen-modal-title">
       <div class="modal-card">
@@ -272,6 +294,83 @@ export function renderListenModal(listenModal) {
             <span>Apple Music</span>
             ${ICONS.external}
           </a>
+          <a class="modal-service-btn" href="${escapeHtml(discogsUrl)}" target="_blank" rel="noopener noreferrer" data-action="close-listen-modal">
+            <span>Discogs</span>
+            ${ICONS.external}
+          </a>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+export function renderSquelchHelpModal(open) {
+  if (!open) return '';
+  return `
+    <div class="modal-backdrop" data-action="close-squelch-help" role="dialog" aria-modal="true" aria-labelledby="squelch-help-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div>
+            <div class="modal-kicker">Ad break guard</div>
+            <h3 id="squelch-help-title" class="modal-title">True Squelch</h3>
+          </div>
+          <button class="btn-icon-bare" data-action="close-squelch-help" aria-label="Close">
+            ${ICONS.close}
+          </button>
+        </div>
+        <div class="squelch-help-body">
+          <dl class="squelch-help-list">
+            <div>
+              <dt>Off</dt>
+              <dd>Plays ads normally without interrupting.</dd>
+            </div>
+            <div>
+              <dt>Mute</dt>
+              <dd>Automatically mutes audio when an ad break is detected and unmutes when music returns.</dd>
+            </div>
+            <div>
+              <dt>Hop</dt>
+              <dd>Automatically skips to the next station when an ad break is detected.</dd>
+            </div>
+          </dl>
+          <p class="squelch-help-note">Relies on stream metadata, so a few seconds of an ad may play before detection triggers.</p>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+export function renderOverrideModal({ open = false, station = null, nowPlaying = null, currentOverride = 'auto' } = {}) {
+  if (!open || !station) return '';
+  const modes = [
+    { id: 'auto', label: 'Auto' },
+    { id: 'song', label: 'Track' },
+    { id: 'show', label: 'Show' },
+    { id: 'talk', label: 'Talk' },
+    { id: 'ad', label: 'Ad' },
+  ];
+  return `
+    <div class="modal-backdrop" data-action="close-override-modal" role="dialog" aria-modal="true" aria-labelledby="override-modal-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div>
+            <div class="modal-kicker">Fix classification</div>
+            <h3 id="override-modal-title" class="modal-title">${escapeHtml(station.name)}</h3>
+          </div>
+          <button class="btn-icon-bare" data-action="close-override-modal" aria-label="Close">
+            ${ICONS.close}
+          </button>
+        </div>
+        <div class="squelch-help-body">
+          <p class="squelch-help-note">Override how this station is classified on your device.</p>
+          <div class="override-mode-grid">
+            ${modes.map((m) => `<button type="button" class="chip-btn ${currentOverride === m.id ? 'is-active' : ''}" data-action="set-station-override" data-override="${m.id}">${m.label}</button>`).join('')}
+          </div>
+          ${nowPlaying?.raw ? `<div class="override-raw-box">${escapeHtml(nowPlaying.raw.slice(0, 220))}</div>` : ''}
+          <div class="override-footer-row">
+            <span>Detected: ${escapeHtml(nowPlaying?.kind || 'none')} / ${escapeHtml(nowPlaying?.reason || 'n/a')}</span>
+            <button type="button" class="btn-outline" data-action="copy-flag-report">Copy report</button>
+          </div>
         </div>
       </div>
     </div>

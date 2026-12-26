@@ -7,6 +7,7 @@ import { ICONS } from './icons.js';
 import { upgradeThumbnailUrl } from '../api/artwork.js';
 import { getAiCacheCount } from '../api/aiClassifier.js';
 import { formatDisplayStationName, getStationInitials } from '../utils/textClean.js';
+import { computeWeeklyReceipt, renderPressingReceiptCard } from './pressingReceipt.js';
 
 function escapeHtml(str) {
   return String(str || '')
@@ -59,13 +60,20 @@ export function renderLibraryView(state) {
       <div class="subview-header">
         <h2>Saved stations (${favourites.length})</h2>
         <div class="subview-actions">
-          <button class="btn-outline" data-action="export-favs">Export</button>
-          <label class="btn-outline file-upload-btn">
-            Import
-            <input type="file" accept="application/json,.json" data-action="import-favs" hidden />
+          <button class="btn-outline" data-action="export-favs" title="Export saved stations as JSON" aria-label="Export saved stations as JSON">${ICONS.download}<span>JSON</span></button>
+          <button class="btn-outline" data-action="export-m3u" title="Download M3U playlist for VLC or mpv" aria-label="Download M3U playlist">${ICONS.download}<span>M3U</span></button>
+          <label class="btn-outline file-upload-btn" title="Import stations from JSON, M3U, or PLS" aria-label="Import playlist file">
+            ${ICONS.upload}<span>Import</span>
+            <input type="file" accept="application/json,.json,.m3u,.m3u8,.pls" data-action="import-favs" hidden />
           </label>
         </div>
       </div>
+
+      <form class="custom-stream-form" data-action="add-custom-stream">
+        <input type="url" name="streamUrl" class="custom-stream-input" placeholder="Paste stream URL (.mp3, .aac, .m3u8)..." required />
+        <input type="text" name="streamName" class="custom-stream-input custom-stream-input--name" placeholder="Name (optional)" />
+        <button type="submit" class="btn-solid">Add</button>
+      </form>
 
       ${renderMiniStationList(favourites, activeUuid, dataSaver, 'No saved stations yet. Tap the heart on any station.')}
 
@@ -118,6 +126,7 @@ export function renderHistoryView(state) {
   }
   const maxMins = Math.max(10, ...days.map((d) => d.mins));
   const totalMins = days.reduce((acc, d) => acc + d.mins, 0);
+  const receipt = computeWeeklyReceipt({ songHistory, stats, favourites: state.favourites || [] });
 
   return `
     <div class="subview-panel">
@@ -149,6 +158,11 @@ export function renderHistoryView(state) {
           )
           .join('')}
       </div>
+
+      <div class="subview-header subview-header--spaced">
+        <h2>Weekly pressing</h2>
+      </div>
+      ${renderPressingReceiptCard(receipt)}
     </div>
   `;
 }
@@ -204,7 +218,7 @@ export function renderSettingsView(state) {
           <div class="api-status-row">
             <div>
               <strong>Gemini Flash-Lite</strong>
-              <span class="api-model-name">${escapeHtml(aiStatus?.gemini?.model || 'gemini-3.5-flash-lite')}</span>
+              <span class="api-model-name">${escapeHtml(aiStatus?.gemini?.model || 'gemini-flash-lite-latest')}</span>
             </div>
             <span class="status-pill ${geminiReady ? 'is-ok' : ''}">${escapeHtml(geminiLabel)}</span>
           </div>
@@ -214,6 +228,21 @@ export function renderSettingsView(state) {
           <button class="btn-outline" data-action="refresh-ai-status">Check APIs</button>
           <button class="btn-outline" data-action="clear-ai-cache" ${cacheCount === 0 ? 'disabled' : ''}>Clear cache (${cacheCount})</button>
         </div>
+      </div>
+
+      <div class="subview-header subview-header--spaced">
+        <div class="subview-title-group">
+          <h2>True Squelch (Ad breaks)</h2>
+          <button type="button" class="btn-help-q" data-action="open-squelch-help" aria-label="What does True Squelch do?">?</button>
+        </div>
+      </div>
+      <div class="preset-strip">
+        ${['off', 'mute', 'hop']
+          .map(
+            (mode) =>
+              `<button class="chip-btn ${state.squelchMode === mode ? 'is-active' : ''}" data-action="set-squelch-mode" data-mode="${mode}">${mode.charAt(0).toUpperCase() + mode.slice(1)}</button>`,
+          )
+          .join('')}
       </div>
 
       <div class="subview-header subview-header--spaced">
@@ -230,7 +259,7 @@ export function renderSettingsView(state) {
       </div>
 
       <div class="subview-header subview-header--spaced">
-        <h2>Bandwidth &amp; poster</h2>
+        <h2>Data saver</h2>
       </div>
       <div class="settings-card">
         <div class="settings-toggle-row">
@@ -240,22 +269,34 @@ export function renderSettingsView(state) {
           </div>
           <button class="btn-outline ${dataSaver ? 'is-active' : ''}" data-action="toggle-data-saver" aria-pressed="${dataSaver ? 'true' : 'false'}">${dataSaver ? 'On' : 'Off'}</button>
         </div>
-        <div class="settings-row">
-          <button type="button" class="btn-outline" data-action="export-poster-card">Save poster PNG</button>
-        </div>
       </div>
 
       <div class="subview-header subview-header--spaced">
-        <h2>Keyboard shortcuts</h2>
+        <h2>Poster studio</h2>
       </div>
-      <dl class="shortcut-list">
-        <div><dt>Space</dt><dd>Play / Pause</dd></div>
-        <div><dt>M</dt><dd>Mute / Unmute</dd></div>
-        <div><dt>[ / ]</dt><dd>Previous / Next station</dd></div>
-        <div><dt>F</dt><dd>Save station</dd></div>
-        <div><dt>/</dt><dd>Focus search</dd></div>
-        <div><dt>D</dt><dd>Toggle dark mode</dd></div>
-      </dl>
+      <div class="settings-card">
+        <p class="fineprint-note">Exports a two-ink poster PNG with album art when available.</p>
+        <div class="settings-row">
+          <button type="button" class="btn-outline" data-action="export-poster-format" data-format="story">9:16 Story</button>
+          <button type="button" class="btn-outline" data-action="export-poster-format" data-format="square">1:1 LP</button>
+          <button type="button" class="btn-outline" data-action="export-poster-format" data-format="desktop">16:9 Desktop</button>
+          <button type="button" class="btn-outline" data-action="copy-badge-md" ${!player.station || !/^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})$/i.test(player.station.stationuuid || '') ? 'disabled' : ''}>Copy live badge</button>
+        </div>
+      </div>
+
+      <div class="desktop-only">
+        <div class="subview-header subview-header--spaced">
+          <h2>Keyboard shortcuts</h2>
+        </div>
+        <dl class="shortcut-list">
+          <div><dt>Space</dt><dd>Play / Pause</dd></div>
+          <div><dt>M</dt><dd>Mute / Unmute</dd></div>
+          <div><dt>[ / ]</dt><dd>Previous / Next station</dd></div>
+          <div><dt>F</dt><dd>Save station</dd></div>
+          <div><dt>/</dt><dd>Focus search</dd></div>
+          <div><dt>D</dt><dd>Toggle dark mode</dd></div>
+        </dl>
+      </div>
 
       <footer class="tools-colophon">
         <span>Built with ${ICONS.heartSmall} by <a href="https://github.com/codyandersan" target="_blank" rel="noopener noreferrer">@codyandersan</a></span>

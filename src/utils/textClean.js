@@ -32,11 +32,11 @@ export function decodeHtmlEntities(str) {
   return str
     .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
       const code = parseInt(hex, 16);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : _;
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : _;
     })
     .replace(/&#(\d+);/g, (_, dec) => {
       const code = parseInt(dec, 10);
-      return Number.isFinite(code) ? String.fromCodePoint(code) : _;
+      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : _;
     })
     .replace(/&([a-z]+);/gi, (match, name) => NAMED_ENTITIES[name.toLowerCase()] ?? match);
 }
@@ -126,16 +126,22 @@ export function extractStructuredIcy(raw) {
   }
 
   let text = fixMojibake(raw);
-  text = normalizeUnicodeDashes(decodeHtmlEntities(text)).replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim();
+  text = normalizeUnicodeDashes(text).replace(/[\u0000-\u001F\u007F]+/g, ' ').replace(/\s+/g, ' ').trim();
 
-  // Detect any broadcast key="value" attribute syntax
+  // Detect any broadcast key="value" attribute syntax BEFORE decoding HTML entities so &quot; won't break attribute quotes
   const hasStructuredKeys =
     /\b(?:text|title|artist|song_spot|MediaBaseId|amgArtworkURL|amgTrackId|amgArtistId|spotInstanceId|itunesTrackId|cartcutId|length)="[^"]*"/i.test(
       text,
     );
 
   if (!hasStructuredKeys) {
-    return { text, songSpot: '', length: '', amgArtworkUrl: '', isStructured: false };
+    return {
+      text: normalizeUnicodeDashes(decodeHtmlEntities(text)).replace(/\s+/g, ' ').trim(),
+      songSpot: '',
+      length: '',
+      amgArtworkUrl: '',
+      isStructured: false,
+    };
   }
 
   const titleAttr = text.match(/(?:^|[,\s;-])(?:title|text)="([^"]+)"/i);
@@ -145,8 +151,10 @@ export function extractStructuredIcy(raw) {
   const lenMatch = text.match(/\blength="(\d{2}:\d{2}:\d{2})"/i);
   const artMatch = text.match(/amgArtworkURL="(https?:\/\/[^"]+)"/i);
 
-  const extractedTitle = titleAttr ? titleAttr[1].trim() : '';
-  const rawArtist = (artistAttr ? artistAttr[1] : prefixArtist ? prefixArtist[1] : '').trim();
+  const extractedTitle = titleAttr ? decodeHtmlEntities(titleAttr[1]).trim() : '';
+  const rawArtist = decodeHtmlEntities(
+    artistAttr ? artistAttr[1] : prefixArtist ? prefixArtist[1] : '',
+  ).trim();
   const extractedArtist = rawArtist && !/^[-–—]+$/.test(rawArtist) ? rawArtist : '';
 
   let cleanedText = '';
@@ -155,19 +163,21 @@ export function extractStructuredIcy(raw) {
   } else if (extractedTitle) {
     cleanedText = extractedTitle;
   } else {
-    cleanedText = text
-      .replace(/,?\s*\b[a-zA-Z_][a-zA-Z0-9_]*="(?=[a-zA-Z_][a-zA-Z0-9_]*=")/g, ' ')
-      .replace(/,?\s*\b[a-zA-Z_][a-zA-Z0-9_]*="[^"]*"/g, '')
-      .replace(/\b[A-Z]"\s*$/g, '')
-      .replace(/^[\s,;:\-–—]+|[\s,;:\-–—]+$/g, '')
-      .trim();
+    cleanedText = decodeHtmlEntities(
+      text
+        .replace(/,?\s*\b[a-zA-Z_][a-zA-Z0-9_]*="(?=[a-zA-Z_][a-zA-Z0-9_]*=")/g, ' ')
+        .replace(/,?\s*\b[a-zA-Z_][a-zA-Z0-9_]*="[^"]*"/g, '')
+        .replace(/\b[A-Z]"\s*$/g, '')
+        .replace(/^[\s,;:\-–—]+|[\s,;:\-–—]+$/g, '')
+        .trim(),
+    );
   }
 
   return {
     text: cleanedText,
     songSpot: spotMatch ? spotMatch[1].toUpperCase() : '',
     length: lenMatch ? lenMatch[1] : '',
-    amgArtworkUrl: artMatch ? artMatch[1].replace(/^http:\/\//i, 'https://') : '',
+    amgArtworkUrl: artMatch ? decodeHtmlEntities(artMatch[1]).replace(/^http:\/\//i, 'https://') : '',
     isStructured: true,
   };
 }
@@ -368,11 +378,22 @@ export function classifyBroadcast({
     };
   }
 
-  // 2. Explicit ad-insertion markers: zero-length spot block, song_spot="F"/"T", or Spot Block Start/End
-  if ((structured.length === '00:00:00' && structured.songSpot !== 'M') || /\bspot\s+block\b/i.test(cleaned)) {
+  // 2. Explicit ad-insertion markers: Spot Block Start/End, or zero-length non-music spot
+  const hasRealArtistTitle = parsed.hasArtistTitleShape && parsed.artist.length >= 2 && parsed.title.length >= 2;
+  const hasNonZeroLength = Boolean(structured.length && structured.length !== '00:00:00');
+  if (
+    /\bspot\s+block\b/i.test(cleaned) ||
+    (structured.length === '00:00:00' && structured.songSpot !== 'M' && !hasRealArtistTitle)
+  ) {
     return { kind: 'ad', reason: 'spot-block-marker', artist: '', title: '', isRepeat: false, structured };
   }
-  if ((structured.songSpot === 'F' || structured.songSpot === 'T') && artworkStatus !== 'found') {
+  // iHeartRadio uses song_spot="F" (feature/filler) for REAL songs with artist + title + duration!
+  const isRealLengthFeature = structured.songSpot === 'F' && hasRealArtistTitle && hasNonZeroLength;
+  if (
+    (structured.songSpot === 'F' || structured.songSpot === 'T') &&
+    artworkStatus !== 'found' &&
+    !isRealLengthFeature
+  ) {
     return {
       kind: structured.songSpot === 'F' ? 'ad' : 'talk',
       reason: `structured-spot:${structured.songSpot}`,

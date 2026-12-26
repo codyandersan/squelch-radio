@@ -1,0 +1,155 @@
+[
+  {
+    "name": "iHeart/KIIS FM song_spot=M (Rihanna - Where Have You Been?)",
+    "input": {
+      "raw": "Rihanna - text=\"Where Have You Been?\" song_spot=\"M\" MediaBaseId=\"1838510\" amgArtworkURL=\"https://i.iheart.com/v3/catalog/track/15916615?ops=fit(200,200),format(%22jpeg%22)\" length=\"00:04:02\"",
+      "stationName": "102.7 KIIS FM Los Angeles",
+      "icyName": "102.7 KIIS-FM Los Angeles",
+      "stationTags": ["hits", "pop", "top 40"]
+    },
+    "expectedKind": "song",
+    "expectedArtist": "Rihanna",
+    "expectedTitle": "Where Have You Been?"
+  },
+  {
+    "name": "iHeart/KIIS FM song_spot=F with duration (TATE MCRAE - Housewife)",
+    "input": {
+      "raw": "title=\"Housewife\",artist=\"TATE MCRAE\",url=\"song_spot=\"F\" MediaBaseId=\"0\" amgArtworkURL=\"https://i.iheart.com/v3/catalog/track/440475016?ops=fit(200,200),format(%22jpeg%22)\" length=\"00:03:28\"",
+      "stationName": "102.7 KIIS FM Los Angeles",
+      "icyName": "102.7 KIIS-FM Los Angeles",
+      "stationTags": ["hits", "hot adult contemporary", "pop", "top 40"]
+    },
+    "expectedKind": "song",
+    "expectedArtist": "TATE MCRAE",
+    "expectedTitle": "Housewife"
+  },
+  {
+    "name": "iHeart/KIIS FM Spot Block End (length=00:00:00)",
+    "input": {
+      "raw": "- text=\"Spot Block End\" amgTrackId=\"9876543\" length=\"00:00:00\"",
+      "stationName": "102.7 KIIS FM Los Angeles",
+      "icyName": "102.7 KIIS-FM Los Angeles",
+      "stationTags": ["hits", "pop", "top 40"]
+    },
+    "expectedKind": "ad"
+  },
+  {
+    "name": "iHeart/KIIS FM slogan pair",
+    "input": {
+      "raw": "LA's #1 Hit Music Station - 102.7 KIIS FM",
+      "stationName": "102.7 KIIS FM LOS ANGELES",
+      "stationTags": ["hits", "pop"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "Corporate duplicate advertiser (Topdog Technologies, Inc)",
+    "input": {
+      "raw": "Topdog Technologies, Inc - Topdog Technologies, Inc",
+      "stationName": "102.7 KIIS FM Los Angeles",
+      "stationTags": ["hits", "pop"]
+    },
+    "expectedKind": "ad"
+  },
+  {
+    "name": "Song with talk keyword and song_spot=M (The Neighbourhood - Sweater Weather)",
+    "input": {
+      "raw": "The Neighbourhood - text=\"Sweater Weather\" song_spot=\"M\" length=\"00:00:00\"",
+      "stationName": "102.7 KIIS FM Los Angeles",
+      "stationTags": ["hits", "pop"]
+    },
+    "expectedKind": "song",
+    "expectedArtist": "The Neighbourhood",
+    "expectedTitle": "Sweater Weather"
+  },
+  {
+    "name": "Song with talk keyword rescued by artwork (Bad News)",
+    "input": {
+      "raw": "Owen Pallett - Bad News",
+      "stationName": "Indie FM",
+      "stationTags": ["indie", "alternative"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song",
+    "expectedArtist": "Owen Pallett",
+    "expectedTitle": "Bad News"
+  },
+  {
+    "name": "Single-word song matching one token of multi-word station name (Gold)",
+    "input": {
+      "raw": "Gold",
+      "stationName": "Gold FM Classic Hits",
+      "stationTags": ["oldies", "pop"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "NTS show with repeat tag (R)",
+    "input": {
+      "raw": "NTS 1 - Mobbs (R)",
+      "stationName": "NTS RADIO 1",
+      "stationTags": ["community radio", "dj sets"]
+    },
+    "expectedKind": "show",
+    "expectedTitle": "Mobbs"
+  },
+  {
+    "name": "KIIS Dance minimix with [NG LQ]",
+    "input": {
+      "raw": "Various Artists - KIIS MINIMIX [DJ TRIPLE XL MINIMIX 166] [NG LQ]",
+      "stationName": "KIIS Dance Australia (AAC+)",
+      "icyName": "ARN_Dance",
+      "stationTags": ["dance", "non-stop music"]
+    },
+    "expectedKind": "show"
+  },
+  {
+    "name": "Energy Zürich Unicode modifier-minus (U+02D7)",
+    "input": {
+      "raw": "Jason Derulo ˗ Breathing",
+      "stationName": "Energy Zürich (NRJ)",
+      "icyName": "/energyzuerich-high",
+      "stationTags": ["mainstream", "news", "pop", "swiss"]
+    },
+    "expectedKind": "song",
+    "expectedArtist": "Jason Derulo",
+    "expectedTitle": "Breathing"
+  },
+  {
+    "name": "Empty ICY on music station",
+    "input": {
+      "raw": "",
+      "stationName": "KIIS 100.9 - KAMPALA - 100.9 FM (MP3)",
+      "stationTags": ["hot hits"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "Empty ICY on talk station (BBC World Service)",
+    "input": {
+      "raw": "",
+      "stationName": "BBC World Service",
+      "stationTags": ["news", "talk"]
+    },
+    "expectedKind": "talk"
+  },
+  {
+    "name": "Bare URL on music station (WALMRadio.com)",
+    "input": {
+      "raw": "WALMRadio.com",
+      "stationName": "CLASSIC VINYL HD",
+      "stationTags": ["1930", "1940", "1950", "1960"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "Manual user override=song on bare URL",
+    "input": {
+      "raw": "WALMRadio.com",
+      "stationName": "CLASSIC VINYL HD",
+      "override": "song"
+    },
+    "expectedKind": "song"
+  }
+]

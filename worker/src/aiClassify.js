@@ -1,7 +1,7 @@
 /**
  * Ultra-low-token AI radio metadata classifier supporting:
  *   1. Cloudflare Workers AI (env.AI binding — hard-capped free tier, 0 API keys)
- *   2. Google Gemini API (gemini-3.5-flash-lite — free tier with unbilled key)
+ *   2. Google Gemini API (gemini-flash-lite-latest — free tier with unbilled key)
  *
  * Output schema (~30-45 tokens):
  *   { kind: "song"|"show"|"ad"|"talk"|"live", artist: string, title: string, isRepeat: boolean, artworkQuery: string }
@@ -10,7 +10,7 @@
 const VALID_KINDS = new Set(['song', 'show', 'ad', 'talk', 'live']);
 
 export const DEFAULT_CF_MODEL = '@cf/ibm-granite/granite-4.0-h-micro';
-export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+export const DEFAULT_GEMINI_MODEL = 'gemini-flash-lite-latest';
 
 // Kept intentionally terse (~52 tokens) to minimize token/neuron burn
 const SYSTEM_PROMPT =
@@ -134,7 +134,7 @@ async function callGeminiModel(model, userPrompt, apiKey, timeoutMs) {
 async function runGeminiAi(userPrompt, env, timeoutMs = 10000) {
   const apiKey = String(env.GEMINI_API_KEY || '').trim();
   const primary = env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
-  const models = primary === DEFAULT_GEMINI_MODEL ? [primary, 'gemini-3.1-flash-lite'] : [primary];
+  const models = primary === DEFAULT_GEMINI_MODEL ? [primary, 'gemini-flash-latest'] : [primary];
 
   let lastErr = null;
   for (const model of models) {

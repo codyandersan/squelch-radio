@@ -8,6 +8,11 @@
  *   GET /api/stream?url=<httpStreamUrl>    (HTTPS audio proxy for http:// streams)
  *   GET /api/artwork?artist=...&title=...  (Deezer + MusicBrainz fallback, edge-cached 24h)
  *   GET /api/favicon?homepage=<url>        (apple-touch-icon / og:image lookup, edge-cached 24h)
+ *   GET /api/release?artist=...&title=...  (MusicBrainz release metadata + Discogs link, edge-cached 7d)
+ *   GET /api/liner-notes?station=...&artist=...&title=...&tags=...&provider=... (edge-cached 7d)
+ *   GET /api/vibe-match?q=...&provider=... (natural-language vibe filter matcher, edge-cached 24h)
+ *   GET /api/badge/<uuid>.svg              (open live SVG pill badge, edge-cached 30s)
+ *   GET /og/station/<uuid>                 (open 1200x630 live SVG OG card, edge-cached 60s)
  */
 
 import { buildCorsHeaders, isOriginAllowed, validateTargetUrl } from './security.js';
@@ -15,6 +20,41 @@ import { fetchIcyMetadata } from './icy.js';
 import { lookupFallbackArtwork } from './artworkProxy.js';
 import { fetchStationIcon } from './faviconProxy.js';
 import { classifyWithAi, getAiStatus } from './aiClassify.js';
+import {
+  UUID_RE,
+  fetchStationByUuidForEdge,
+  generateLinerNotes,
+  lookupReleaseMetadata,
+  matchVibeQuery,
+  parseEdgeBroadcastTitle,
+  renderLiveBadgeSvg,
+  renderLiveOgSvg,
+  sanitizeHex,
+} from './edgeExtras.js';
+
+function safeDecodeParam(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
+function normalizeProvider(raw) {
+  const p = String(raw || '').trim().toLowerCase();
+  return p === 'cloudflare' || p === 'gemini' || p === 'auto' ? p : 'auto';
+}
+
+function svgResponse(svg, status, corsHeaders, cacheSeconds = 0) {
+  const headers = new Headers(corsHeaders);
+  headers.set('Content-Type', 'image/svg+xml; charset=utf-8');
+  if (cacheSeconds > 0) {
+    headers.set('Cache-Control', `public, max-age=${cacheSeconds}`);
+  } else {
+    headers.set('Cache-Control', 'no-store');
+  }
+  return new Response(svg, { status, headers });
+}
 
 function jsonResponse(payload, status, corsHeaders, cacheSeconds = 0) {
   const headers = new Headers(corsHeaders);
@@ -47,6 +87,134 @@ export default {
       return jsonResponse({ ok: true, service: 'squelch-radio-worker' }, 200, corsHeaders);
     }
 
+    const cache = caches.default;
+
+    // Open embeddable live SVG badge: GET /api/badge/<uuid>.svg (no Origin check)
+    const badgeMatch = url.pathname.match(/^\/api\/badge\/([^/]+)\.svg$/);
+    if (badgeMatch) {
+      const uuid = safeDecodeParam(badgeMatch[1]);
+      if (!uuid || !UUID_RE.test(uuid)) {
+        return svgResponse(
+          renderLiveBadgeSvg({ stationName: 'SQUELCH', trackText: 'INVALID STATION ID' }),
+          400,
+          corsHeaders,
+          0,
+        );
+      }
+
+      const accentHex = sanitizeHex(url.searchParams.get('accent') || '#46ABA0');
+      const cacheKey = new Request(
+        `https://cache.signal-radio.internal/badge?u=${encodeURIComponent(uuid.toLowerCase())}&a=${encodeURIComponent(accentHex)}`,
+      );
+      const cached = await cache.match(cacheKey);
+      if (cached) {
+        const res = new Response(cached.body, cached);
+        corsHeaders.forEach((v, k) => res.headers.set(k, v));
+        res.headers.set('X-Signal-Cache', 'HIT');
+        return res;
+      }
+
+      const station = await fetchStationByUuidForEdge(uuid, 4500);
+      if (!station) {
+        return svgResponse(
+          renderLiveBadgeSvg({ stationName: 'SQUELCH', trackText: 'STATION NOT FOUND', accentHex }),
+          404,
+          corsHeaders,
+          0,
+        );
+      }
+      let rawTitle = '';
+      const streamUrl = station?.url_resolved || station?.url || '';
+      if (streamUrl) {
+        const check = validateTargetUrl(streamUrl, { allowedSchemes: ['http:', 'https:'] });
+        if (check.ok) {
+          try {
+            const icy = await fetchIcyMetadata(check.url.href, 3500);
+            if (icy?.ok && icy.rawTitle) rawTitle = icy.rawTitle;
+          } catch {
+            // Best-effort metadata; fall back to station name only
+          }
+        }
+      }
+
+      const parsedTrack = parseEdgeBroadcastTitle(rawTitle);
+      const svg = renderLiveBadgeSvg({
+        stationName: station.name || 'SQUELCH RADIO',
+        trackText: parsedTrack.displayText,
+        accentHex,
+      });
+      const response = svgResponse(svg, 200, corsHeaders, 30);
+      ctx.waitUntil(cache.put(cacheKey, response.clone()));
+      return response;
+    }
+
+    // Open live SVG OG poster card: GET /og/station/<uuid> (no Origin check)
+    const ogMatch = url.pathname.match(/^\/og\/station\/([^/]+)$/);
+    if (ogMatch) {
+      const uuid = safeDecodeParam(ogMatch[1]);
+      if (!uuid || !UUID_RE.test(uuid)) {
+        return svgResponse(
+          renderLiveOgSvg({ stationName: 'SQUELCH RADIO', trackTitle: 'STATION NOT FOUND', metaLine: 'INVALID UUID' }),
+          400,
+          corsHeaders,
+          0,
+        );
+      }
+
+      const accentHex = sanitizeHex(url.searchParams.get('accent') || '#46ABA0');
+      const cacheKey = new Request(
+        `https://cache.signal-radio.internal/og?u=${encodeURIComponent(uuid.toLowerCase())}&a=${encodeURIComponent(accentHex)}`,
+      );
+      const cached = await cache.match(cacheKey);
+      if (cached) {
+        const res = new Response(cached.body, cached);
+        corsHeaders.forEach((v, k) => res.headers.set(k, v));
+        res.headers.set('X-Signal-Cache', 'HIT');
+        return res;
+      }
+
+      const station = await fetchStationByUuidForEdge(uuid, 4500);
+      if (!station) {
+        return svgResponse(
+          renderLiveOgSvg({ stationName: 'SQUELCH RADIO', trackTitle: 'STATION NOT FOUND', metaLine: 'UNKNOWN STATION', accentHex }),
+          404,
+          corsHeaders,
+          0,
+        );
+      }
+      let rawTitle = '';
+      const streamUrl = station?.url_resolved || station?.url || '';
+      if (streamUrl) {
+        const check = validateTargetUrl(streamUrl, { allowedSchemes: ['http:', 'https:'] });
+        if (check.ok) {
+          try {
+            const icy = await fetchIcyMetadata(check.url.href, 3500);
+            if (icy?.ok && icy.rawTitle) rawTitle = icy.rawTitle;
+          } catch {
+            // Best-effort metadata; fall back to station details
+          }
+        }
+      }
+
+      const { trackArtist, trackTitle } = parseEdgeBroadcastTitle(rawTitle);
+      const metaParts = [
+        station.countrycode || station.country || '',
+        station.codec ? String(station.codec).toUpperCase() : '',
+        station.bitrate ? `${station.bitrate} KBPS` : '',
+      ].filter(Boolean);
+
+      const svg = renderLiveOgSvg({
+        stationName: station.name || 'SQUELCH RADIO',
+        trackTitle,
+        trackArtist,
+        metaLine: metaParts.join(' · ') || 'LIVE GLOBAL RADIO',
+        accentHex,
+      });
+      const response = svgResponse(svg, 200, corsHeaders, 60);
+      ctx.waitUntil(cache.put(cacheKey, response.clone()));
+      return response;
+    }
+
     // Enforce origin restriction on all proxy routes
     const refererOrigin = (() => {
       const ref = request.headers.get('Referer');
@@ -64,8 +232,6 @@ export default {
       return jsonResponse({ error: 'Origin not allowed' }, 403, corsHeaders);
     }
 
-    const cache = caches.default;
-
     // 0a. AI Provider Status (never exposes keys)
     if (url.pathname === '/api/ai-status') {
       return jsonResponse(getAiStatus(env), 200, corsHeaders, 30);
@@ -77,7 +243,7 @@ export default {
       const station = (url.searchParams.get('station') || '').trim().slice(0, 80);
       const tags = (url.searchParams.get('tags') || '').trim().slice(0, 80);
       const icyName = (url.searchParams.get('icy') || '').trim().slice(0, 60);
-      const provider = (url.searchParams.get('provider') || 'auto').trim().toLowerCase();
+      const provider = normalizeProvider(url.searchParams.get('provider'));
 
       if (rawTitle.length < 3) {
         return jsonResponse({ ok: false, error: 'Title too short' }, 400, corsHeaders);
@@ -287,6 +453,99 @@ export default {
       const result = await fetchStationIcon(check.url.href, timeoutMs);
       const response = jsonResponse(result, 200, corsHeaders, result.iconUrl ? ttl : 3600);
       ctx.waitUntil(cache.put(cacheKey, response.clone()));
+      return response;
+    }
+
+    // 5. MusicBrainz release metadata + Discogs link (edge-cached 7 days)
+    if (url.pathname === '/api/release') {
+      const artist = (url.searchParams.get('artist') || '').trim().slice(0, 140);
+      const title = (url.searchParams.get('title') || '').trim().slice(0, 140);
+      if (!title) {
+        return jsonResponse({ error: 'Missing title parameter' }, 400, corsHeaders);
+      }
+
+      const ttl = parseInt(env.RELEASE_CACHE_TTL || '604800', 10); // 7 days
+      const timeoutMs = parseInt(env.API_TIMEOUT_MS || '5000', 10);
+      const cacheKey = new Request(
+        `https://cache.signal-radio.internal/rel?a=${encodeURIComponent(artist.toLowerCase())}&t=${encodeURIComponent(title.toLowerCase())}`,
+      );
+
+      const cached = await cache.match(cacheKey);
+      if (cached) {
+        const res = new Response(cached.body, cached);
+        corsHeaders.forEach((v, k) => res.headers.set(k, v));
+        res.headers.set('X-Signal-Cache', 'HIT');
+        return res;
+      }
+
+      const result = await lookupReleaseMetadata(artist, title, timeoutMs);
+      const response = jsonResponse(result, 200, corsHeaders, result.found ? ttl : 3600);
+      ctx.waitUntil(cache.put(cacheKey, response.clone()));
+      return response;
+    }
+
+    // 6. AI DJ liner notes (edge-cached 7 days)
+    if (url.pathname === '/api/liner-notes') {
+      const station = (url.searchParams.get('station') || '').trim().slice(0, 80);
+      const artist = (url.searchParams.get('artist') || '').trim().slice(0, 100);
+      const title = (url.searchParams.get('title') || '').trim().slice(0, 120);
+      const tags = (url.searchParams.get('tags') || '').trim().slice(0, 100);
+      const provider = normalizeProvider(url.searchParams.get('provider'));
+
+      if (!title && !station) {
+        return jsonResponse({ ok: false, error: 'Missing station or title parameter' }, 400, corsHeaders);
+      }
+
+      const ttl = parseInt(env.AI_CACHE_TTL || '604800', 10); // 7 days
+      const timeoutMs = parseInt(env.AI_TIMEOUT_MS || '10000', 10);
+      const cacheKey = new Request(
+        `https://cache.signal-radio.internal/liner?p=${encodeURIComponent(provider)}&s=${encodeURIComponent(station.toLowerCase())}&a=${encodeURIComponent(artist.toLowerCase())}&t=${encodeURIComponent(title.toLowerCase())}&g=${encodeURIComponent(tags.toLowerCase())}`,
+      );
+
+      const cached = await cache.match(cacheKey);
+      if (cached) {
+        const res = new Response(cached.body, cached);
+        corsHeaders.forEach((v, k) => res.headers.set(k, v));
+        res.headers.set('X-Signal-Cache', 'HIT');
+        return res;
+      }
+
+      const result = await generateLinerNotes({ station, artist, title, tags, provider }, env, timeoutMs);
+      const response = jsonResponse(result, result.ok ? 200 : 503, corsHeaders, result.ok ? ttl : 0);
+      if (result.ok) {
+        ctx.waitUntil(cache.put(cacheKey, response.clone()));
+      }
+      return response;
+    }
+
+    // 7. AI natural-language vibe matcher (edge-cached 24 hours)
+    if (url.pathname === '/api/vibe-match') {
+      const query = (url.searchParams.get('q') || '').trim().slice(0, 180);
+      const provider = normalizeProvider(url.searchParams.get('provider'));
+
+      if (query.length < 2) {
+        return jsonResponse({ ok: false, error: 'Query too short' }, 400, corsHeaders);
+      }
+
+      const ttl = parseInt(env.VIBE_CACHE_TTL || '86400', 10); // 24 hours
+      const timeoutMs = parseInt(env.AI_TIMEOUT_MS || '10000', 10);
+      const cacheKey = new Request(
+        `https://cache.signal-radio.internal/vibe?p=${encodeURIComponent(provider)}&q=${encodeURIComponent(query.toLowerCase())}`,
+      );
+
+      const cached = await cache.match(cacheKey);
+      if (cached) {
+        const res = new Response(cached.body, cached);
+        corsHeaders.forEach((v, k) => res.headers.set(k, v));
+        res.headers.set('X-Signal-Cache', 'HIT');
+        return res;
+      }
+
+      const result = await matchVibeQuery({ query, provider }, env, timeoutMs);
+      const response = jsonResponse(result, result.ok ? 200 : 503, corsHeaders, result.ok ? ttl : 0);
+      if (result.ok) {
+        ctx.waitUntil(cache.put(cacheKey, response.clone()));
+      }
       return response;
     }
 

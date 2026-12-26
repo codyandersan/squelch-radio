@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import { validateTargetUrl, isOriginAllowed } from '../worker/src/security.js';
 import { readOneIcyBlock, parseIcyMetadataString, decodeIcyBytes } from '../worker/src/icy.js';
@@ -18,6 +19,19 @@ import {
 import { splitArtists, stripTitleDecorations } from '../src/api/artwork.js';
 import { filterAndDedupeStations } from '../src/api/radioBrowser.js';
 import { clampInkColor, relativeLuminance, hexToRgb, pickCuratedInk } from '../src/ui/colorSampler.js';
+import {
+  UUID_RE,
+  sanitizeHex,
+  parseEdgeBroadcastTitle,
+  renderLiveBadgeSvg,
+  renderLiveOgSvg,
+} from '../worker/src/edgeExtras.js';
+import worker from '../worker/src/index.js';
+import { parseCustomStreamUrl, parsePlaylistText, exportStationsToM3u } from '../src/utils/playlist.js';
+import { createLivePreviewProber } from '../src/api/edgeFeatures.js';
+import { getIsoWeekKey, computeWeeklyReceipt } from '../src/ui/pressingReceipt.js';
+import { renderNowPlayingPoster, renderListenModal } from '../src/ui/nowPlayingView.js';
+import { exportCollectorPosterPng } from '../src/ui/posterStudio.js';
 
 test('Worker SSRF & origin security blocks private/internal targets and allows valid streams', () => {
   assert.equal(validateTargetUrl('http://127.0.0.1:8000/stream').ok, false);
@@ -288,4 +302,367 @@ test('Regression: KIIS FM live song_spot="M", talk-keyword song rescue, and sing
 test('Regression: parseIcyMetadataString preserves inner apostrophe before ;StreamUrl=', () => {
   const parsed = parseIcyMetadataString("StreamTitle='Don't Stop Believin'';StreamUrl='';");
   assert.equal(parsed.rawTitle, "Don't Stop Believin'");
+});
+
+test('Regression: iHeart song_spot="F" with real artist + title + duration is a song, not an ad', () => {
+  const track = classifyBroadcast({
+    raw: 'title="Housewife",artist="TATE MCRAE",url="song_spot="F" MediaBaseId="0" amgArtworkURL="https://i.iheart.com/v3/catalog/track/440475016?ops=fit(200,200),format(%22jpeg%22)" length="00:03:28"',
+    stationName: '102.7 KIIS FM Los Angeles',
+    icyName: '102.7 KIIS-FM Los Angeles',
+    stationTags: ['hits', 'hot adult contemporary', 'pop', 'top 40'],
+  });
+  assert.equal(track.kind, 'song');
+  assert.equal(track.artist, 'TATE MCRAE');
+  assert.equal(track.title, 'Housewife');
+});
+
+test('Golden fixture corpus: classifyBroadcast matches expected results', () => {
+  const fixtures = JSON.parse(readFileSync(new URL('./fixtures.json', import.meta.url), 'utf8'));
+  for (const fixture of fixtures) {
+    const result = classifyBroadcast(fixture.input);
+    assert.equal(result.kind, fixture.expectedKind, `[${fixture.name}] kind mismatch`);
+    if (fixture.expectedArtist !== undefined) {
+      assert.equal(result.artist, fixture.expectedArtist, `[${fixture.name}] artist mismatch`);
+    }
+    if (fixture.expectedTitle !== undefined) {
+      assert.equal(result.title, fixture.expectedTitle, `[${fixture.name}] title mismatch`);
+    }
+  }
+});
+
+test('Regression: iHeart song_spot="T" with artist + title + duration stays talk without artwork', () => {
+  const seg = classifyBroadcast({
+    raw: 'title="Morning Update",artist="KIIS Host",url="song_spot="T" MediaBaseId="0" length="00:02:15"',
+    stationName: '102.7 KIIS FM Los Angeles',
+    stationTags: ['pop', 'hits'],
+  });
+  assert.equal(seg.kind, 'talk');
+});
+
+test('playlist.js parses custom URLs, M3U/PLS playlists, handles malformed % safely, and exports M3U', () => {
+  assert.equal(parseCustomStreamUrl('javascript:alert(1)'), null);
+  assert.equal(parseCustomStreamUrl('data:audio/mpeg;base64,AA'), null);
+  const ok = parseCustomStreamUrl('https://stream.example.com/jazz.m3u8');
+  assert.ok(ok);
+  assert.equal(ok.hls, true);
+  assert.equal(ok.codec, 'HLS');
+
+  // Malformed percent-encoding in path must not throw URIError
+  const malformed = parseCustomStreamUrl('https://stream.example.com/live%ZZ.mp3');
+  assert.ok(malformed);
+  assert.match(malformed.name, /stream\.example\.com/);
+
+  const m3u = '\uFEFF#EXTM3U\n#EXTINF:-1,Lofi, Beats & Jazz\nhttps://a.example/stream.mp3\n#EXTINF:-1,Dup\nhttps://a.example/stream.mp3\n';
+  const m3uParsed = parsePlaylistText(m3u);
+  assert.equal(m3uParsed.length, 1);
+  assert.equal(m3uParsed[0].name, 'Lofi, Beats & Jazz');
+
+  const pls = '[playlist]\nFile1=https://b.example/radio.aac\nTitle1=Night Radio\nFile2=https://c.example/alt.mp3\nTitle2=Alt Radio\n';
+  const plsParsed = parsePlaylistText(pls);
+  assert.equal(plsParsed.length, 2);
+  assert.equal(plsParsed[0].name, 'Night Radio');
+
+  const exported = exportStationsToM3u(plsParsed);
+  assert.match(exported, /^#EXTM3U\n#EXTINF:-1,Night Radio\nhttps:\/\/b\.example\/radio\.aac\n/);
+});
+
+test('edgeExtras.js validates UUIDs/hex, cleans structured ICY metadata, and safely escapes SVG', () => {
+  assert.equal(UUID_RE.test('--------------------------------'), false);
+  assert.equal(UUID_RE.test('960e57c5-0601-11e8-ae97-52543be04c81'), true);
+  assert.equal(UUID_RE.test('960e57c5060111e8ae9752543be04c81'), true);
+  assert.equal(sanitizeHex('#a1b2c3'), '#A1B2C3');
+  assert.equal(sanitizeHex('red" onclick="x'), '#46ABA0');
+
+  const iheart = parseEdgeBroadcastTitle(
+    'title="Housewife",artist="TATE MCRAE",url="song_spot="F" MediaBaseId="0" length="00:03:28"',
+  );
+  assert.equal(iheart.trackArtist, 'TATE MCRAE');
+  assert.equal(iheart.trackTitle, 'Housewife');
+  assert.equal(iheart.displayText, 'TATE MCRAE — Housewife');
+
+  const spot = parseEdgeBroadcastTitle('- text="Spot Block End" amgTrackId="9876543" length="00:00:00"');
+  assert.equal(spot.displayText, '');
+
+  const uDash = parseEdgeBroadcastTitle('Jason Derulo \u02D7 Breathing');
+  assert.equal(uDash.trackArtist, 'Jason Derulo');
+  assert.equal(uDash.trackTitle, 'Breathing');
+
+  assert.equal(parseEdgeBroadcastTitle('WALMRadio.com').displayText, '');
+
+  const badge = renderLiveBadgeSvg({
+    stationName: 'A & B <Radio>',
+    trackText: '🎵'.repeat(50),
+    accentHex: 'invalid',
+  });
+  assert.match(badge, /A &amp; B &lt;Radio&gt;/);
+  assert.doesNotMatch(badge, /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+
+  const og = renderLiveOgSvg({
+    stationName: 'Test <FM>',
+    trackTitle: 'Song "1"',
+    trackArtist: 'Artist & Co',
+    metaLine: 'US · MP3 · 128 KBPS',
+  });
+  assert.match(og, /TEST &lt;FM&gt;/);
+  assert.match(og, /SONG &quot;1&quot;/);
+});
+
+test('Worker badge & OG endpoints return 400 instead of 500 on malformed percent-encoding and fake hyphen UUIDs', async () => {
+  const prevCaches = globalThis.caches;
+  globalThis.caches = {
+    default: {
+      async match() { return undefined; },
+      async put() {},
+    },
+  };
+  try {
+    const env = { ALLOWED_ORIGINS: 'http://127.0.0.1:5173' };
+    const ctx = { waitUntil() {} };
+
+    const badBadge = await worker.fetch(new Request('http://127.0.0.1:8787/api/badge/%E0%A4%A.svg'), env, ctx);
+    assert.equal(badBadge.status, 400);
+
+    const badOg = await worker.fetch(new Request('http://127.0.0.1:8787/og/station/%ZZ'), env, ctx);
+    assert.equal(badOg.status, 400);
+
+    const hyphenBadge = await worker.fetch(
+      new Request('http://127.0.0.1:8787/api/badge/--------------------------------.svg'),
+      env,
+      ctx,
+    );
+    assert.equal(hyphenBadge.status, 400);
+  } finally {
+    globalThis.caches = prevCaches;
+  }
+});
+
+test('pressingReceipt.js computes ISO week keys and 7-day ledger totals', () => {
+  assert.match(getIsoWeekKey(new Date('2026-12-26T12:00:00Z')), /^2026-W\d{2}$/);
+  const now = Date.now();
+  const todayKey = new Date(now).toISOString().slice(0, 10);
+  const receipt = computeWeeklyReceipt({
+    songHistory: [
+      { artist: 'A', title: 'Track 1', stationName: 'KEXP (MP3)', ts: now - 1000 },
+      { artist: 'a', title: 'track 1', stationName: 'KEXP', ts: now - 2000 },
+      { artist: 'B', title: 'Track 2', stationName: 'NTS', ts: now - 3000 },
+      { artist: 'Old', title: 'Expired', stationName: 'Old FM', ts: now - 10 * 86_400_000 },
+    ],
+    stats: { [todayKey]: 90 },
+    favourites: [{ stationuuid: '1' }, { stationuuid: '2' }],
+  });
+  assert.equal(receipt.tracksCount, 3);
+  assert.equal(receipt.uniqueTracks, 2);
+  assert.equal(receipt.totalMins, 90);
+  assert.equal(receipt.totalHours, 1.5);
+  assert.equal(receipt.savedCount, 2);
+  assert.equal(receipt.topStations[0].name, 'KEXP');
+  assert.equal(receipt.topStations[0].count, 2);
+});
+
+test('Now Playing poster omits sleeve catalog stamp while Listen-on modal keeps Discogs link', () => {
+  const station = { stationuuid: '960e57c5-0601-11e8-ae97-52543be04c81', name: '102.7 KIIS FM', countrycode: 'US', codec: 'AAC', bitrate: 128, tags: ['pop'] };
+  const releaseInfo = { found: true, label: 'Republic Records', year: '2026', catalogNumber: 'CAT-1', country: 'US', discogsUrl: 'https://www.discogs.com/release/123' };
+  const posterHtml = renderNowPlayingPoster({
+    player: { status: 'playing', station, volume: 0.8, muted: false },
+    nowPlaying: { stationuuid: station.stationuuid, kind: 'song', artist: 'Ariana Grande', title: 'Hate That I Made You Love Me', artworkUrl: '' },
+    stationThumb: '',
+    isFavourite: false,
+    offline: false,
+    releaseInfo,
+  });
+  assert.doesNotMatch(posterHtml, /poster-sleeve-stamp/);
+  assert.doesNotMatch(posterHtml, /Republic Records/i);
+
+  const modalHtml = renderListenModal({ query: 'Ariana Grande Hate That I Made You Love Me', label: 'Hate That I Made You Love Me' }, releaseInfo);
+  assert.match(modalHtml, /https:\/\/www\.discogs\.com\/release\/123/);
+});
+
+test('Regression: HTML entity decoding guards code points and preserves &quot; inside structured ICY metadata', () => {
+  assert.equal(decodeHtmlEntities('Safe &#x110000; &#99999999;'), 'Safe &#x110000; &#99999999;');
+
+  const tracked = classifyBroadcast({
+    raw: 'title="Hello &quot;World&quot;",artist="Foo &amp; Bar",url="song_spot="M" length="00:03:00"',
+    stationName: 'TEST FM',
+    stationTags: ['pop'],
+  });
+  assert.equal(tracked.kind, 'song');
+  assert.equal(tracked.artist, 'Foo & Bar');
+  assert.equal(tracked.title, 'Hello "World"');
+
+  const edgeQuoted = parseEdgeBroadcastTitle('title="Hello &quot;World&quot;",artist="Foo",url="song_spot="M" length="00:03:00"');
+  assert.equal(edgeQuoted.trackArtist, 'Foo');
+  assert.equal(edgeQuoted.trackTitle, 'Hello "World"');
+  assert.equal(edgeQuoted.displayText, 'Foo — Hello "World"');
+
+  const edgeTalk = parseEdgeBroadcastTitle('title="Morning Update",artist="KIIS Host",url="song_spot="T" MediaBaseId="0" length="00:02:15"');
+  assert.equal(edgeTalk.displayText, '');
+
+  const edgeFeatureAd = parseEdgeBroadcastTitle('title="Spot",artist="Ad Co",url="song_spot="F"');
+  assert.equal(edgeFeatureAd.displayText, '');
+
+  const edgeZeroLenFeature = parseEdgeBroadcastTitle('title="Spot",artist="Ad Co",url="song_spot="F" length="00:00:00"');
+  assert.equal(edgeZeroLenFeature.displayText, '');
+
+  const ogLong = renderLiveOgSvg({ stationName: 'TEST', trackTitle: 'W'.repeat(34), trackArtist: 'A' });
+  assert.match(ogLong, /font-size="44"/);
+
+  const badgeEmoji = renderLiveBadgeSvg({ stationName: 'A', trackText: '🎵'.repeat(20) });
+  const widthMatch = badgeEmoji.match(/width="(\d+)"/);
+  assert.ok(widthMatch && Number(widthMatch[1]) < 360, `Expected compact emoji badge width, got ${widthMatch?.[1]}`);
+});
+
+test('Regression: createLivePreviewProber clears cooldown when a probe is aborted', async () => {
+  const prevFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = (_url, opts = {}) =>
+    new Promise((resolve, reject) => {
+      calls += 1;
+      if (calls === 1) {
+        opts.signal?.addEventListener('abort', () => {
+          const err = new Error('Aborted');
+          err.name = 'AbortError';
+          reject(err);
+        });
+        return;
+      }
+      resolve({
+        ok: true,
+        async json() {
+          return { supported: true, rawTitle: 'Queen - Radio Ga Ga', stationHeaders: {} };
+        },
+      });
+    });
+
+  try {
+    const tracks = [];
+    const prober = createLivePreviewProber({
+      getWorkerUrl: () => 'http://127.0.0.1:8787',
+      isDataSaver: () => false,
+      onTrack: (uuid, info) => tracks.push({ uuid, info }),
+    });
+    const station = { stationuuid: 'abc', name: 'Test', url_resolved: 'https://stream.example/live.mp3', tags: ['rock'] };
+    const first = prober.probeStations([station]);
+    await Promise.resolve();
+    prober.cancel();
+    await first;
+
+    await prober.probeStations([station]);
+    assert.equal(calls, 2);
+    assert.equal(tracks.length, 1);
+    assert.equal(tracks[0].info.title, 'Radio Ga Ga');
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('Regression: Flag button only renders when actively displaying non-song metadata for the current station', () => {
+  const station = { stationuuid: 'st-1', name: 'KEXP', countrycode: 'US', codec: 'MP3', bitrate: 128, tags: ['indie'] };
+  const nonSong = { stationuuid: 'st-1', kind: 'talk', title: 'Morning Show', artist: 'DJ' };
+
+  const render = (overrides) =>
+    renderNowPlayingPoster({
+      player: { status: 'playing', station, volume: 0.8, muted: false },
+      nowPlaying: nonSong,
+      stationThumb: '',
+      isFavourite: false,
+      offline: false,
+      ...overrides,
+    });
+
+  // Hidden in non-active / error / disconnected states
+  assert.doesNotMatch(render({ offline: true }), /btn-flag-meta/);
+  assert.doesNotMatch(render({ player: { status: 'playing', station: null, volume: 0.8, muted: false } }), /btn-flag-meta/);
+  assert.doesNotMatch(render({ player: { status: 'dead-air', station, volume: 0.8, muted: false } }), /btn-flag-meta/);
+  assert.doesNotMatch(render({ player: { status: 'connecting', station, volume: 0.8, muted: false } }), /btn-flag-meta/);
+  assert.doesNotMatch(render({ player: { status: 'buffering', station, volume: 0.8, muted: false } }), /btn-flag-meta/);
+  assert.doesNotMatch(render({ nowPlaying: { stationuuid: 'st-1', kind: 'no-meta', reason: 'worker-unreachable' } }), /btn-flag-meta/);
+  assert.doesNotMatch(render({ nowPlaying: { stationuuid: 'st-1', kind: 'talk', reason: 'worker-unreachable', title: 'X' } }), /btn-flag-meta/);
+  assert.doesNotMatch(render({ nowPlaying: { stationuuid: 'st-1', kind: 'live', reason: 'worker-unreachable', title: '' } }), /btn-flag-meta/);
+  assert.doesNotMatch(render({ nowPlaying: { stationuuid: 'other', kind: 'talk', title: 'Other' } }), /btn-flag-meta/);
+  assert.doesNotMatch(render({ nowPlaying: null }), /btn-flag-meta/);
+  assert.doesNotMatch(render({ nowPlaying: { stationuuid: 'st-1', kind: 'song', title: 'Track', artist: 'Artist' } }), /btn-flag-meta/);
+
+  // Paused non-song metadata shows Paused badge instead of claiming On air
+  const pausedTalk = render({ player: { status: 'paused', station, volume: 0.8, muted: false }, nowPlaying: nonSong });
+  assert.match(pausedTalk, /class="poster-badge ">Paused<\/span>/);
+  assert.match(pausedTalk, /btn-flag-meta/);
+
+  // Shown for active non-song metadata states on the current station
+  for (const kind of ['show', 'ad', 'talk', 'live']) {
+    assert.match(render({ nowPlaying: { stationuuid: 'st-1', kind, title: 'Segment', artist: 'Host' } }), /btn-flag-meta/, `Expected Flag button for kind=${kind}`);
+  }
+  assert.match(render({ nowPlaying: { stationuuid: 'st-1', kind: 'none', reason: 'empty' } }), /btn-flag-meta/);
+});
+
+test('Regression: exportCollectorPosterPng omits releaseInfo label/catalog/year annotation block', async () => {
+  const prevDoc = globalThis.document;
+  const drawnTexts = [];
+  const makeCtx = () => ({
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 0,
+    font: '',
+    textAlign: 'left',
+    textBaseline: 'alphabetic',
+    globalAlpha: 1,
+    fillRect() {},
+    strokeRect() {},
+    beginPath() {},
+    arc() {},
+    fill() {},
+    save() {},
+    restore() {},
+    createPattern() { return {}; },
+    measureText(str) { return { width: String(str || '').length * 10 }; },
+    fillText(str) { drawnTexts.push(String(str)); },
+  });
+  globalThis.document = {
+    createElement(tag) {
+      assert.equal(tag, 'canvas');
+      return {
+        width: 0,
+        height: 0,
+        getContext() { return makeCtx(); },
+        toDataURL() { return 'data:image/png;base64,stub'; },
+      };
+    },
+  };
+
+  try {
+    const out = await exportCollectorPosterPng({
+      format: 'story',
+      headline: 'Hate That I Made You Love Me',
+      subline: 'Ariana Grande',
+      stationName: '102.7 KIIS FM',
+      metaLine: 'US / AAC / 128 kbps',
+      accentHex: '#46aba0',
+      releaseInfo: {
+        found: true,
+        label: 'Republic Records',
+        catalogNumber: 'CAT-999',
+        year: '2026',
+        country: 'US',
+      },
+    });
+    assert.equal(out, 'data:image/png;base64,stub');
+    const joined = drawnTexts.join(' | ');
+    assert.doesNotMatch(joined, /REPUBLIC RECORDS/i);
+    assert.doesNotMatch(joined, /CAT-999/i);
+    assert.match(joined, /HATE THAT I MADE YOU LOVE ME/);
+    assert.match(joined, /Ariana Grande/);
+
+    // Ultra-long headlines overflowing maxLines must end with ellipsis instead of silently dropping words
+    drawnTexts.length = 0;
+    await exportCollectorPosterPng({
+      format: 'desktop',
+      headline: Array.from({ length: 100 }, (_, i) => `WORD${i}`).join(' '),
+      subline: 'Artist',
+      stationName: 'FM',
+      metaLine: 'MP3',
+      accentHex: '#46aba0',
+    });
+    assert.ok(drawnTexts.some((t) => t.endsWith('…')), `Expected ellipsis on truncated poster headline, got: ${drawnTexts.join(' | ')}`);
+  } finally {
+    globalThis.document = prevDoc;
+  }
 });

@@ -118,9 +118,14 @@ export function createAudioPlayer({
   audio.volume = typeof savedVol === 'number' ? Math.max(0, Math.min(1, savedVol)) : 0.85;
 
   // Sleep timer state
+  const SLEEP_FADE_MS = 15_000;
   let sleepEndsAt = null;
   let sleepMinutes = null;
   let sleepTimerId = null;
+  let sleepFadeIntervalId = null;
+  let sleepFading = false;
+  let savedPreFadeVolume = null;
+  let fadeWindowMs = SLEEP_FADE_MS;
 
   // Listening stats ticker (records minutes played per YYYY-MM-DD)
   let statsIntervalId = null;
@@ -137,6 +142,7 @@ export function createAudioPlayer({
       reconnectAttempts,
       sleepEndsAt,
       sleepMinutes,
+      sleepFading,
     });
   }
 
@@ -427,6 +433,7 @@ export function createAudioPlayer({
     clearTimers();
     destroyHls();
     stopStatsTicker();
+    stopSleepFade({ restoreVolume: true });
     status = currentStation ? 'paused' : 'idle';
     errorDetail = '';
     audio.pause();
@@ -448,8 +455,18 @@ export function createAudioPlayer({
   }
 
   function setVolume(vol) {
-    const clamped = Math.max(0, Math.min(1, Number(vol)));
-    audio.volume = clamped;
+    const raw = Number(vol);
+    if (!Number.isFinite(raw)) return;
+    const clamped = Math.max(0, Math.min(1, raw));
+    try {
+      audio.volume = clamped;
+    } catch {
+      // iOS Safari treats audio.volume as read-only
+    }
+    if (sleepFading) {
+      savedPreFadeVolume = clamped;
+      fadeWindowMs = sleepEndsAt ? Math.max(500, sleepEndsAt - Date.now()) : SLEEP_FADE_MS;
+    }
     if (clamped > 0 && audio.muted) audio.muted = false;
     writeStorage('signal_volume_v1', clamped);
     emit();
@@ -460,11 +477,89 @@ export function createAudioPlayer({
     emit();
   }
 
+  function stopSleepFade({ restoreVolume = false } = {}) {
+    if (sleepFadeIntervalId) {
+      clearInterval(sleepFadeIntervalId);
+      sleepFadeIntervalId = null;
+    }
+    if (restoreVolume && savedPreFadeVolume !== null) {
+      try {
+        audio.volume = savedPreFadeVolume;
+      } catch {
+        // iOS Safari treats audio.volume as read-only
+      }
+    }
+    sleepFading = false;
+    savedPreFadeVolume = null;
+    fadeWindowMs = SLEEP_FADE_MS;
+  }
+
+  function finishSleepTimer() {
+    if (sleepTimerId) {
+      clearTimeout(sleepTimerId);
+      sleepTimerId = null;
+    }
+    sleepEndsAt = null;
+    sleepMinutes = null;
+    pause();
+  }
+
+  function startSleepFade() {
+    if (sleepFading || !sleepEndsAt) return;
+    sleepFading = true;
+    savedPreFadeVolume = audio.volume;
+    fadeWindowMs = Math.max(500, Math.min(SLEEP_FADE_MS, sleepEndsAt - Date.now()));
+    emit();
+
+    sleepFadeIntervalId = setInterval(() => {
+      if (!sleepEndsAt) {
+        stopSleepFade({ restoreVolume: true });
+        return;
+      }
+      const remaining = sleepEndsAt - Date.now();
+      if (remaining <= 0) {
+        finishSleepTimer();
+        return;
+      }
+      if (audio.paused) return;
+      const ratio = Math.max(0, Math.min(1, remaining / fadeWindowMs));
+      const baseVol = savedPreFadeVolume !== null ? savedPreFadeVolume : audio.volume;
+      try {
+        audio.volume = baseVol * ratio;
+      } catch {
+        // Ignore read-only volume errors on iOS Safari
+      }
+    }, 500);
+  }
+
+  function scheduleSleepTimer() {
+    if (sleepTimerId) {
+      clearTimeout(sleepTimerId);
+      sleepTimerId = null;
+    }
+    if (!sleepEndsAt) return;
+    const remaining = sleepEndsAt - Date.now();
+    if (remaining <= 0) {
+      finishSleepTimer();
+      return;
+    }
+    if (remaining <= SLEEP_FADE_MS) {
+      startSleepFade();
+      sleepTimerId = setTimeout(finishSleepTimer, remaining);
+    } else {
+      sleepTimerId = setTimeout(() => {
+        sleepTimerId = null;
+        scheduleSleepTimer();
+      }, remaining - SLEEP_FADE_MS);
+    }
+  }
+
   function setSleepTimer(minutes) {
     if (sleepTimerId) {
       clearTimeout(sleepTimerId);
       sleepTimerId = null;
     }
+    stopSleepFade({ restoreVolume: true });
     if (!minutes || minutes <= 0) {
       sleepEndsAt = null;
       sleepMinutes = null;
@@ -473,25 +568,30 @@ export function createAudioPlayer({
     }
     sleepMinutes = minutes;
     sleepEndsAt = Date.now() + minutes * 60_000;
-    sleepTimerId = setTimeout(() => {
-      sleepEndsAt = null;
-      sleepMinutes = null;
+    scheduleSleepTimer();
+    emit();
+  }
+
+  function extendSleepTimer(addMinutes = 15) {
+    const mins = Number(addMinutes) > 0 ? Number(addMinutes) : 15;
+    if (sleepTimerId) {
+      clearTimeout(sleepTimerId);
       sleepTimerId = null;
-      pause();
-    }, minutes * 60_000);
+    }
+    stopSleepFade({ restoreVolume: true });
+    sleepEndsAt = Math.max(Date.now(), sleepEndsAt || Date.now()) + mins * 60_000;
+    sleepMinutes = Math.max(1, Math.round((sleepEndsAt - Date.now()) / 60_000));
+    scheduleSleepTimer();
     emit();
   }
 
   function checkSleepTimer() {
     if (sleepEndsAt && Date.now() >= sleepEndsAt) {
-      if (sleepTimerId) {
-        clearTimeout(sleepTimerId);
-        sleepTimerId = null;
-      }
-      sleepEndsAt = null;
-      sleepMinutes = null;
-      pause();
+      finishSleepTimer();
       return true;
+    }
+    if (sleepEndsAt && !sleepFading && sleepEndsAt - Date.now() <= SLEEP_FADE_MS) {
+      scheduleSleepTimer();
     }
     return false;
   }
@@ -526,6 +626,7 @@ export function createAudioPlayer({
     setVolume,
     toggleMute,
     setSleepTimer,
+    extendSleepTimer,
     checkSleepTimer,
     syncStats: flushListeningMinutes,
     updateMediaSession,
@@ -539,6 +640,7 @@ export function createAudioPlayer({
         usingProxy: useProxy,
         sleepEndsAt,
         sleepMinutes,
+        sleepFading,
       };
     },
   };

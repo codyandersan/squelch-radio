@@ -25,6 +25,9 @@ export function renderBrowseView(state) {
     player,
     knownTracks,
     dataSaver,
+    vibeMode = false,
+    vibeNote = '',
+    vibeLoading = false,
   } = state;
 
   const activeUuid = player.station?.stationuuid || '';
@@ -173,12 +176,12 @@ export function renderBrowseView(state) {
             id="station-search-input"
             name="q"
             class="search-input"
-            placeholder="Search stations..."
+            placeholder="${vibeMode ? 'Describe a mood (e.g. rainy Tokyo jazz, 192k+)...' : 'Search stations...'}"
             value="${escapeHtml(filters.name)}"
             autocomplete="off"
           />
         </div>
-        <button type="submit" class="btn-solid">Go</button>
+        <button id="search-submit-btn" type="submit" class="btn-solid">${vibeMode ? (vibeLoading ? '...' : 'Match') : 'Go'}</button>
       </form>
 
       <div class="preset-strip" role="group" aria-label="Quick browse presets">
@@ -186,6 +189,7 @@ export function renderBrowseView(state) {
         <button class="chip-btn ${filters.preset === 'topvote' ? 'is-active' : ''}" data-action="set-preset" data-preset="topvote">Top voted</button>
         <button class="chip-btn ${filters.preset === 'popular' ? 'is-active' : ''}" data-action="set-preset" data-preset="popular">Popular</button>
         <button class="chip-btn ${filters.preset === 'near' ? 'is-active' : ''}" data-action="set-preset" data-preset="near">${ICONS.pin} Near me</button>
+        <button id="vibe-toggle-btn" class="chip-btn ${vibeMode ? 'is-active' : ''}" data-action="toggle-vibe-mode" aria-pressed="${vibeMode ? 'true' : 'false'}">Vibe</button>
         <button
           class="chip-btn chip-btn--right ${browseMode === 'dial' ? 'is-active' : ''}"
           data-action="toggle-browse-mode"
@@ -195,6 +199,7 @@ export function renderBrowseView(state) {
           <span>${browseMode === 'dial' ? 'List' : 'Dial'}</span>
         </button>
       </div>
+      <div id="vibe-note-banner" class="vibe-note-banner" ${vibeNote ? '' : 'hidden'}>${escapeHtml(vibeNote)}</div>
 
       <details class="filter-drawer" ${filters.open ? 'open' : ''}>
         <summary class="filter-summary">Filters</summary>

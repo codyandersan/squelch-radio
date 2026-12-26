@@ -166,9 +166,8 @@ export function createNowPlayingController({
     const isRescuableRejection =
       (pre.reason === 'ad-or-corporate-pattern' ||
         pre.reason === 'duplicate-halves-no-art' ||
+        pre.reason === 'structured-spot:F' ||
         (typeof pre.reason === 'string' && pre.reason.startsWith('keyword:'))) &&
-      pre.structured?.songSpot !== 'F' &&
-      pre.structured?.songSpot !== 'T' &&
       pre.reason !== 'spot-block-marker';
 
     const shouldLookupArt =
