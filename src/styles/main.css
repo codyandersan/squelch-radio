@@ -687,13 +687,6 @@ button:disabled {
   letter-spacing: 0.03em;
 }
 
-.brand-sub {
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--ink-muted);
-}
-
 .masthead-actions {
   display: flex;
   align-items: center;
@@ -1006,6 +999,67 @@ button:disabled {
 
 .station-row.is-current .station-row-btn:hover {
   background: transparent;
+}
+
+.station-row--editing {
+  display: grid;
+  grid-template-columns: 38px 1fr;
+  align-items: center;
+  gap: 12px;
+  padding-left: 14px;
+}
+
+.station-row-btn--editing {
+  grid-template-columns: 1fr 56px;
+  padding-left: 0;
+}
+
+.station-remove-index {
+  width: 34px;
+  height: 34px;
+  display: inline-grid;
+  place-items: center;
+  border: 2px solid var(--rule-color);
+  background: var(--surface);
+  color: var(--ink);
+  justify-self: start;
+}
+
+.station-remove-index .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.station-remove-index:hover,
+.station-remove-index:focus-visible {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.station-row.is-current .station-remove-index {
+  border-color: var(--poster-frame);
+  background: var(--poster-frame);
+  color: var(--poster-paper);
+}
+
+.station-row.is-current .station-remove-index:hover,
+.station-row.is-current .station-remove-index:focus-visible {
+  background: var(--poster-paper);
+  color: var(--poster-ink);
+}
+
+.library-io-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: var(--rule-thin);
+  background: var(--surface);
+}
+
+.library-io-strip .btn-outline {
+  width: 100%;
+  min-height: 36px;
 }
 
 .station-index {
@@ -1765,7 +1819,7 @@ button:disabled {
 }
 
 .custom-stream-input {
-  flex: 2 1 180px;
+  flex: 1 1 100%;
   min-width: 0;
   padding: 8px 10px;
   border: 2px solid var(--rule-color);
@@ -1785,7 +1839,21 @@ button:disabled {
 }
 
 .custom-stream-input--name {
-  flex: 1 1 120px;
+  flex: 1 1 0;
+}
+
+.custom-stream-form .btn-solid {
+  flex-shrink: 0;
+}
+
+@media (min-width: 900px) {
+  .custom-stream-input {
+    flex: 2 1 200px;
+  }
+
+  .custom-stream-input--name {
+    flex: 1 1 120px;
+  }
 }
 
 /* 7. Weekly Pressing Receipt — hard-edged Swiss thermal receipt card */

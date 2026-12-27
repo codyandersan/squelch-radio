@@ -6,7 +6,7 @@
 import { ICONS } from './icons.js';
 import { upgradeThumbnailUrl } from '../api/artwork.js';
 import { getAiCacheCount } from '../api/aiClassifier.js';
-import { formatDisplayStationName, getStationInitials } from '../utils/textClean.js';
+import { formatDisplayStationName, getStationInitials, toDisplayCase } from '../utils/textClean.js';
 import { computeWeeklyReceipt, renderPressingReceiptCard } from './pressingReceipt.js';
 
 function escapeHtml(str) {
@@ -17,7 +17,7 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
-function renderMiniStationList(list, activeUuid, dataSaver, emptyText) {
+function renderMiniStationList(list, activeUuid, dataSaver, emptyText, { editing = false } = {}) {
   if (!list.length) {
     return `<p class="empty-note">${escapeHtml(emptyText)}</p>`;
   }
@@ -28,15 +28,32 @@ function renderMiniStationList(list, activeUuid, dataSaver, emptyText) {
           const isCurrent = s.stationuuid === activeUuid;
           const externalThumb = dataSaver ? '' : upgradeThumbnailUrl(s.favicon);
           const initials = getStationInitials(s.name);
+          const displayName = formatDisplayStationName(s.name);
           const thumbHtml = externalThumb
             ? `<img class="station-thumb" src="${escapeHtml(externalThumb)}" alt="" loading="lazy" data-monogram="${escapeHtml(initials)}" onerror="window.__signalSwapThumbMonogram(this)" onload="if(this.naturalWidth<16||this.naturalHeight<16)window.__signalSwapThumbMonogram(this)" />`
             : `<span class="thumb-monogram" aria-hidden="true">${escapeHtml(initials)}</span>`;
+          if (editing) {
+            return `
+              <li class="station-row station-row--editing${isCurrent ? ' is-current' : ''}">
+                <button type="button" class="station-remove-index" data-action="remove-fav" data-uuid="${escapeHtml(s.stationuuid)}" aria-label="Remove ${escapeHtml(displayName)} from Saved" title="Remove from Saved">${ICONS.close}</button>
+                <button class="station-row-btn station-row-btn--editing" data-action="play-station" data-uuid="${escapeHtml(s.stationuuid)}" aria-current="${isCurrent ? 'true' : 'false'}">
+                  <span class="station-info">
+                    <span class="station-name">${escapeHtml(displayName)}</span>
+                    <span class="station-meta">${escapeHtml([s.countrycode || 'Intl', s.codec, s.bitrate ? `${s.bitrate}k` : null].filter(Boolean).join(' / '))}</span>
+                  </span>
+                  <span class="station-thumb-box">
+                    ${thumbHtml}
+                  </span>
+                </button>
+              </li>
+            `;
+          }
           return `
-            <li class="station-row ${isCurrent ? 'is-current' : ''}">
+            <li class="station-row${isCurrent ? ' is-current' : ''}">
               <button class="station-row-btn" data-action="play-station" data-uuid="${escapeHtml(s.stationuuid)}" aria-current="${isCurrent ? 'true' : 'false'}">
                 <span class="station-index">${String(i + 1).padStart(2, '0')}</span>
                 <span class="station-info">
-                  <span class="station-name">${escapeHtml(formatDisplayStationName(s.name))}</span>
+                  <span class="station-name">${escapeHtml(displayName)}</span>
                   <span class="station-meta">${escapeHtml([s.countrycode || 'Intl', s.codec, s.bitrate ? `${s.bitrate}k` : null].filter(Boolean).join(' / '))}</span>
                 </span>
                 <span class="station-thumb-box">
@@ -52,21 +69,28 @@ function renderMiniStationList(list, activeUuid, dataSaver, emptyText) {
 }
 
 export function renderLibraryView(state) {
-  const { favourites, recent, player, dataSaver } = state;
+  const { favourites, recent, player, dataSaver, editingSaved = false } = state;
   const activeUuid = player.station?.stationuuid || '';
+  const isEditing = Boolean(editingSaved && favourites.length > 0);
 
   return `
     <div class="subview-panel">
       <div class="subview-header">
-        <h2>Saved stations (${favourites.length})</h2>
-        <div class="subview-actions">
-          <button class="btn-outline" data-action="export-favs" title="Export saved stations as JSON" aria-label="Export saved stations as JSON">${ICONS.download}<span>JSON</span></button>
-          <button class="btn-outline" data-action="export-m3u" title="Download M3U playlist for VLC or mpv" aria-label="Download M3U playlist">${ICONS.download}<span>M3U</span></button>
-          <label class="btn-outline file-upload-btn" title="Import stations from JSON, M3U, or PLS" aria-label="Import playlist file">
-            ${ICONS.upload}<span>Import</span>
-            <input type="file" accept="application/json,.json,.m3u,.m3u8,.pls" data-action="import-favs" hidden />
-          </label>
-        </div>
+        <h2>Saved (${favourites.length})</h2>
+        ${
+          favourites.length
+            ? `<button type="button" class="btn-outline ${isEditing ? 'is-active' : ''}" data-action="toggle-edit-saved" aria-pressed="${isEditing ? 'true' : 'false'}">${isEditing ? 'Done' : 'Edit'}</button>`
+            : ''
+        }
+      </div>
+
+      <div class="library-io-strip" role="group" aria-label="Import and export saved stations">
+        <button class="btn-outline" data-action="export-favs" title="Export saved stations as JSON" aria-label="Export saved stations as JSON">${ICONS.download}<span>JSON</span></button>
+        <button class="btn-outline" data-action="export-m3u" title="Download M3U playlist for VLC or mpv" aria-label="Download M3U playlist">${ICONS.download}<span>M3U</span></button>
+        <label class="btn-outline file-upload-btn" title="Import stations from JSON, M3U, or PLS" aria-label="Import playlist file">
+          ${ICONS.upload}<span>Import</span>
+          <input type="file" accept="application/json,.json,.m3u,.m3u8,.pls" data-action="import-favs" hidden />
+        </label>
       </div>
 
       <form class="custom-stream-form" data-action="add-custom-stream">
@@ -75,7 +99,7 @@ export function renderLibraryView(state) {
         <button type="submit" class="btn-solid">Add</button>
       </form>
 
-      ${renderMiniStationList(favourites, activeUuid, dataSaver, 'No saved stations yet. Tap the heart on any station.')}
+      ${renderMiniStationList(favourites, activeUuid, dataSaver, 'No saved stations yet. Tap the heart on any station.', { editing: isEditing })}
 
       <div class="subview-header subview-header--spaced">
         <h2>Recent (${recent.length})</h2>
@@ -106,8 +130,8 @@ export function renderHistoryView(state) {
           <button
             class="btn-outline btn-icon-only"
             data-action="open-listen-modal"
-            data-query="${escapeHtml(query)}"
-            data-label="${escapeHtml(item.title)}"
+            data-query="${escapeHtml(toDisplayCase(query))}"
+            data-label="${escapeHtml(toDisplayCase(item.title))}"
             aria-label="Listen on"
             title="Listen on"
           >

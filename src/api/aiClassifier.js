@@ -5,7 +5,7 @@
 
 import { readStorage, writeStorage } from '../utils/storage.js';
 
-const AI_CACHE_KEY = 'signal_ai_cache_v1';
+const AI_CACHE_KEY = 'signal_ai_cache_v2';
 const AI_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 400;
 
@@ -66,6 +66,7 @@ export async function classifyTitleWithAi({
   icyName = '',
   rawTitle = '',
   provider = 'auto',
+  needsExtraction = false,
   signal,
 }) {
   const base = (workerBaseUrl || '').replace(/\/+$/, '');
@@ -77,7 +78,8 @@ export async function classifyTitleWithAi({
     .map((t) => String(t).toLowerCase().trim())
     .join(',');
   const icyKey = String(icyName || '').toLowerCase().trim();
-  const cacheKey = `${provider}|${String(stationName || '').toLowerCase()}|${tagsKey}|${icyKey}|${trimmed.toLowerCase()}`;
+  const extractKey = needsExtraction ? '1' : '0';
+  const cacheKey = `${extractKey}|${provider}|${String(stationName || '').toLowerCase()}|${tagsKey}|${icyKey}|${trimmed.toLowerCase()}`;
   const cache = loadCache();
   const cached = cache[cacheKey];
   if (cached) {
@@ -96,6 +98,9 @@ export async function classifyTitleWithAi({
       raw: trimmed.slice(0, 140),
       provider,
     });
+    if (needsExtraction) {
+      params.set('extract', '1');
+    }
     const res = await fetch(`${base}/api/classify?${params.toString()}`, { signal });
     if (!res.ok) return null;
     const data = await res.json();
@@ -107,6 +112,11 @@ export async function classifyTitleWithAi({
       title: data.title || '',
       isRepeat: Boolean(data.isRepeat),
       artworkQuery: data.artworkQuery || '',
+      confidence: typeof data.confidence === 'number' ? data.confidence : null,
+      probabilities:
+        data.probabilities && typeof data.probabilities === 'object' ? data.probabilities : null,
+      isGarbage: Boolean(data.isGarbage),
+      garbageProb: typeof data.garbageProb === 'number' ? data.garbageProb : null,
       provider: data.provider || provider,
       ts: Date.now(),
     };

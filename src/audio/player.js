@@ -127,6 +127,11 @@ export function createAudioPlayer({
   let savedPreFadeVolume = null;
   let fadeWindowMs = SLEEP_FADE_MS;
 
+  // Squelch fade state
+  let squelchFadeIntervalId = null;
+  let savedPreSquelchVolume = null;
+  let squelched = false;
+
   // Listening stats ticker (records minutes played per YYYY-MM-DD)
   let statsIntervalId = null;
   let lastPlayingAt = null;
@@ -434,6 +439,7 @@ export function createAudioPlayer({
     destroyHls();
     stopStatsTicker();
     stopSleepFade({ restoreVolume: true });
+    cancelSquelchFade({ restoreVolume: true });
     status = currentStation ? 'paused' : 'idle';
     errorDetail = '';
     audio.pause();
@@ -454,15 +460,114 @@ export function createAudioPlayer({
     }
   }
 
+  function clearSquelchFade() {
+    if (squelchFadeIntervalId) {
+      clearInterval(squelchFadeIntervalId);
+      squelchFadeIntervalId = null;
+    }
+  }
+
+  function safeSetVolume(v) {
+    try {
+      audio.volume = Math.max(0, Math.min(1, v));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function cancelSquelchFade({ restoreVolume = true } = {}) {
+    clearSquelchFade();
+    if (restoreVolume && savedPreSquelchVolume !== null) {
+      safeSetVolume(savedPreSquelchVolume);
+    }
+    if (squelched) {
+      audio.muted = false;
+    }
+    savedPreSquelchVolume = null;
+    squelched = false;
+  }
+
+  function squelchFadeOut(durationMs = 1800) {
+    clearSquelchFade();
+    if (!squelched && savedPreSquelchVolume === null) {
+      savedPreSquelchVolume = audio.volume;
+    }
+    squelched = true;
+
+    const startVol = audio.volume;
+    const dur = Math.max(0, Number(durationMs) || 0);
+    if (dur === 0 || startVol <= 0) {
+      safeSetVolume(0);
+      audio.muted = true;
+      emit();
+      return;
+    }
+
+    const startTime = Date.now();
+    let firstStep = true;
+    squelchFadeIntervalId = setInterval(() => {
+      const progress = Math.min(1, (Date.now() - startTime) / dur);
+      if (progress >= 1) {
+        clearSquelchFade();
+        safeSetVolume(0);
+        audio.muted = true;
+        emit();
+        return;
+      }
+      const factor = 0.5 * (1 + Math.cos(Math.PI * progress));
+      const ok = safeSetVolume(startVol * factor);
+      if (firstStep && !ok) {
+        clearSquelchFade();
+        audio.muted = true;
+        emit();
+        return;
+      }
+      firstStep = false;
+    }, 50);
+  }
+
+  function squelchFadeIn(durationMs = 1200) {
+    clearSquelchFade();
+    const targetVol = savedPreSquelchVolume !== null ? savedPreSquelchVolume : audio.volume;
+    audio.muted = false;
+    squelched = false;
+
+    if (!safeSetVolume(0)) {
+      savedPreSquelchVolume = null;
+      emit();
+      return;
+    }
+
+    const dur = Math.max(0, Number(durationMs) || 0);
+    if (dur === 0 || targetVol <= 0) {
+      safeSetVolume(targetVol);
+      savedPreSquelchVolume = null;
+      emit();
+      return;
+    }
+
+    const startTime = Date.now();
+    squelchFadeIntervalId = setInterval(() => {
+      const progress = Math.min(1, (Date.now() - startTime) / dur);
+      if (progress >= 1) {
+        clearSquelchFade();
+        safeSetVolume(targetVol);
+        savedPreSquelchVolume = null;
+        emit();
+        return;
+      }
+      const factor = 0.5 * (1 - Math.cos(Math.PI * progress));
+      safeSetVolume(targetVol * factor);
+    }, 50);
+  }
+
   function setVolume(vol) {
     const raw = Number(vol);
     if (!Number.isFinite(raw)) return;
+    cancelSquelchFade({ restoreVolume: false });
     const clamped = Math.max(0, Math.min(1, raw));
-    try {
-      audio.volume = clamped;
-    } catch {
-      // iOS Safari treats audio.volume as read-only
-    }
+    safeSetVolume(clamped);
     if (sleepFading) {
       savedPreFadeVolume = clamped;
       fadeWindowMs = sleepEndsAt ? Math.max(500, sleepEndsAt - Date.now()) : SLEEP_FADE_MS;
@@ -473,7 +578,9 @@ export function createAudioPlayer({
   }
 
   function toggleMute() {
-    audio.muted = !audio.muted;
+    const nextMuted = !audio.muted;
+    cancelSquelchFade({ restoreVolume: true });
+    audio.muted = nextMuted;
     emit();
   }
 
@@ -625,6 +732,9 @@ export function createAudioPlayer({
     },
     setVolume,
     toggleMute,
+    squelchFadeOut,
+    squelchFadeIn,
+    cancelSquelchFade,
     setSleepTimer,
     extendSleepTimer,
     checkSleepTimer,

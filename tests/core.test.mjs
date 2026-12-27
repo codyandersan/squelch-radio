@@ -5,7 +5,12 @@ import { readFileSync } from 'node:fs';
 import { validateTargetUrl, isOriginAllowed } from '../worker/src/security.js';
 import { readOneIcyBlock, parseIcyMetadataString, decodeIcyBytes } from '../worker/src/icy.js';
 import { extractBestIconFromHtml } from '../worker/src/faviconProxy.js';
-import { parseAiJsonResponse, getAiStatus } from '../worker/src/aiClassify.js';
+import {
+  parseAiJsonResponse,
+  parseDecisionResponse,
+  DEFAULT_DECISIONS_MODEL,
+  getAiStatus,
+} from '../worker/src/aiClassify.js';
 import {
   fixMojibake,
   decodeHtmlEntities,
@@ -15,6 +20,7 @@ import {
   formatDisplayStationName,
   getStationInitials,
   hasNonLatinScript,
+  looksLikeUnhandledMetadata,
 } from '../src/utils/textClean.js';
 import { splitArtists, stripTitleDecorations } from '../src/api/artwork.js';
 import { filterAndDedupeStations } from '../src/api/radioBrowser.js';
@@ -664,5 +670,115 @@ test('Regression: exportCollectorPosterPng omits releaseInfo label/catalog/year 
     assert.ok(drawnTexts.some((t) => t.endsWith('…')), `Expected ellipsis on truncated poster headline, got: ${drawnTexts.join(' | ')}`);
   } finally {
     globalThis.document = prevDoc;
+  }
+});
+
+test('Gemini Decisions API parser enforces calibrated anti-leak confidence gates', () => {
+  assert.equal(typeof DEFAULT_DECISIONS_MODEL, 'string');
+  assert.ok(DEFAULT_DECISIONS_MODEL.length > 0);
+
+  // Confident song passes through
+  const confidentSong = parseDecisionResponse(
+    {
+      answers: {
+        kind: { choice: 'song', confidence: 0.94, probabilities: { song: 0.94, live: 0.06 } },
+        is_repeat: { noul: 0.1 },
+        is_garbage_or_setting: { noul: 0.05 },
+      },
+    },
+    DEFAULT_DECISIONS_MODEL,
+  );
+  assert.equal(confidentSong.kind, 'song');
+  assert.equal(confidentSong.confidence, 0.94);
+  assert.equal(confidentSong.isGarbage, false);
+  assert.equal(confidentSong.isRepeat, false);
+  assert.equal(confidentSong.provider, 'gemini-decisions');
+  assert.equal(confidentSong.model, DEFAULT_DECISIONS_MODEL);
+
+  // is_garbage_or_setting >= 0.65 forces live + isGarbage: true
+  const garbage = parseDecisionResponse(
+    {
+      answers: {
+        kind: { choice: 'song', confidence: 0.91, probabilities: { song: 0.91, live: 0.09 } },
+        is_repeat: { noul: 0.0 },
+        is_garbage_or_setting: { noul: 0.65 },
+      },
+    },
+    DEFAULT_DECISIONS_MODEL,
+  );
+  assert.equal(garbage.kind, 'live');
+  assert.equal(garbage.isGarbage, true);
+
+  // Low-confidence ad (0.55 < 0.70) downgrades to live
+  const unsureAd = parseDecisionResponse(
+    {
+      answers: {
+        kind: { choice: 'ad', confidence: 0.55, probabilities: { ad: 0.55, live: 0.45 } },
+        is_repeat: { noul: 0.0 },
+        is_garbage_or_setting: { noul: 0.0 },
+      },
+    },
+    DEFAULT_DECISIONS_MODEL,
+  );
+  assert.equal(unsureAd.kind, 'live');
+  assert.equal(unsureAd.confidence, 0.55);
+
+  // Low-confidence song (0.45 < 0.60) downgrades to live
+  const unsureSong = parseDecisionResponse(
+    {
+      answers: {
+        kind: { choice: 'song', confidence: 0.45, probabilities: { song: 0.45, live: 0.55 } },
+        is_repeat: { noul: 0.0 },
+        is_garbage_or_setting: { noul: 0.0 },
+      },
+    },
+    DEFAULT_DECISIONS_MODEL,
+  );
+  assert.equal(unsureSong.kind, 'live');
+  assert.equal(unsureSong.confidence, 0.45);
+
+  // is_repeat >= 0.7 sets isRepeat: true
+  const repeatShow = parseDecisionResponse(
+    {
+      answers: {
+        kind: { choice: 'show', confidence: 0.88, probabilities: { show: 0.88, live: 0.12 } },
+        is_repeat: { noul: 0.7 },
+        is_garbage_or_setting: { noul: 0.0 },
+      },
+    },
+    DEFAULT_DECISIONS_MODEL,
+  );
+  assert.equal(repeatShow.kind, 'show');
+  assert.equal(repeatShow.isRepeat, true);
+
+  // Invalid choice returns null
+  assert.equal(
+    parseDecisionResponse(
+      { answers: { kind: { choice: 'podcast', confidence: 0.9, probabilities: {} } } },
+      DEFAULT_DECISIONS_MODEL,
+    ),
+    null,
+  );
+  assert.equal(parseDecisionResponse({}, DEFAULT_DECISIONS_MODEL), null);
+});
+
+test('looksLikeUnhandledMetadata catches encoder/config/URL/UUID/path/placeholder strings and spares real songs', () => {
+  const badSamples = [
+    'AAC|48000|stereo',
+    'stream_status=offline;retry=5',
+    'AutoDJ',
+    'NO METADATA',
+    'C:\\Music\\track01.mp3',
+    '550e8400-e29b-41d4-a716-446655440000',
+    '<?xml version="1.0"?><track/>',
+    '192.168.1.10:8000/stream.aac',
+  ];
+  for (const sample of badSamples) {
+    assert.equal(looksLikeUnhandledMetadata(sample), true, `Expected unhandled metadata guard to catch: ${sample}`);
+  }
+
+  const realSongs = ['Blinding Lights', 'Housewife', '1999', 'Sweater Weather'];
+  for (const title of realSongs) {
+    assert.equal(looksLikeUnhandledMetadata(title), false, `Expected real song title to pass: ${title}`);
   }
 });

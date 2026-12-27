@@ -104,6 +104,7 @@ const state = {
   listenModal: null, // { query, label } | null
   squelchHelpOpen: false,
   overrideModalOpen: false,
+  editingSaved: false,
 
   stations: readStorage('signal_last_stations_v1', []),
   loadingStations: true,
@@ -279,12 +280,16 @@ const nowPlayingCtrl = createNowPlayingController({
     const prevNp = state.nowPlaying;
     state.nowPlaying = meta;
 
-    // True Squelch: auto-mute or auto-hop on detected ad breaks
-    if (meta.kind === 'ad') {
-      if (state.squelchMode === 'mute' && !state.player.muted) {
-        player.toggleMute();
-        state.squelchMutedByApp = true;
-        showToast('Squelched ad break (muted).');
+    // True Squelch: auto-mute or auto-hop on deterministic or high-confidence ad breaks
+    const isConfidentAd =
+      meta.kind === 'ad' && (meta.confidence == null || meta.confidence >= 0.75);
+    if (isConfidentAd) {
+      if (state.squelchMode === 'mute') {
+        if (!state.squelchMutedByApp && !state.player.muted) {
+          player.squelchFadeOut(1800);
+          state.squelchMutedByApp = true;
+          showToast('Squelched ad break (fading out).');
+        }
       } else if (state.squelchMode === 'hop' && meta.override !== 'ad') {
         const list = state.stations.length ? state.stations : state.favourites;
         const now = Date.now();
@@ -295,10 +300,10 @@ const nowPlayingCtrl = createNowPlayingController({
           return;
         }
       }
-    } else if (meta.kind !== 'no-meta' && state.squelchMutedByApp) {
-      if (state.player.muted) player.toggleMute();
+    } else if (meta.kind !== 'no-meta' && meta.kind !== 'ad' && state.squelchMutedByApp) {
+      player.squelchFadeIn(1200);
       state.squelchMutedByApp = false;
-      showToast('Ad break over — unmuted.');
+      showToast('Music back — fading in.');
     }
 
     if (meta.kind === 'song' && meta.title) {
@@ -440,7 +445,7 @@ function playStation(station) {
   state.listenModal = null;
   state.releaseInfo = null;
   if (state.squelchMutedByApp) {
-    if (state.player.muted) player.toggleMute();
+    player.cancelSquelchFade({ restoreVolume: true });
     state.squelchMutedByApp = false;
   }
   pushRecent(station);
@@ -582,7 +587,6 @@ function render() {
         <header class="masthead">
           <div class="masthead-brand">
             <span class="brand-mark">SQUELCH</span>
-            <span class="brand-sub">Ads not included</span>
           </div>
           <div class="masthead-actions">
             ${state.dataSaver ? `<span class="badge-mini">Data saver</span>` : ''}
@@ -695,6 +699,20 @@ appEl.addEventListener('click', async (e) => {
         showToast('Saved station.');
       }
       writeStorage('signal_favs_v1', state.favourites);
+      render();
+      break;
+    }
+    case 'toggle-edit-saved':
+      state.editingSaved = !state.editingSaved && state.favourites.length > 0;
+      render();
+      break;
+    case 'remove-fav': {
+      const uuid = btn.dataset.uuid;
+      if (!uuid) break;
+      state.favourites = state.favourites.filter((f) => f.stationuuid !== uuid);
+      if (state.favourites.length === 0) state.editingSaved = false;
+      writeStorage('signal_favs_v1', state.favourites);
+      showToast('Removed from Saved.');
       render();
       break;
     }
@@ -928,7 +946,7 @@ appEl.addEventListener('click', async (e) => {
       state.squelchMode = mode;
       writeStorage('signal_squelch_mode_v1', mode);
       if (mode !== 'mute' && state.squelchMutedByApp) {
-        if (state.player.muted) player.toggleMute();
+        player.cancelSquelchFade({ restoreVolume: true });
         state.squelchMutedByApp = false;
       }
       showToast(`Squelch mode: ${mode}.`);
@@ -1030,6 +1048,7 @@ appEl.addEventListener('click', async (e) => {
       const nextTab = btn.dataset.tab;
       if (state.activeTab === nextTab) break;
       state.activeTab = nextTab;
+      if (nextTab !== 'library') state.editingSaved = false;
       syncBrowserHistory({ push: true });
       if (nextTab === 'settings') refreshAiStatus();
       render();

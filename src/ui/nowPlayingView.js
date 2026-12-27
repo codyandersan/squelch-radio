@@ -5,7 +5,7 @@
 
 import { CONFIG } from '../config.js';
 import { ICONS } from './icons.js';
-import { getStationInitials, hasNonLatinScript } from '../utils/textClean.js';
+import { getStationInitials, hasNonLatinScript, looksLikeUnhandledMetadata, toDisplayCase } from '../utils/textClean.js';
 
 function escapeHtml(str) {
   return String(str || '')
@@ -109,9 +109,17 @@ export function renderNowPlayingPoster(state) {
     badge = player.status === 'playing' ? 'On air' : 'Paused';
   }
 
-  // Hard UI guardrail: never let raw key="value" metadata render as a giant poster headline
-  if (RAW_ATTR_GUARD.test(headline)) {
+  // Hard UI guardrail: never let raw key="value" or unhandled metadata render as a giant poster headline
+  const isUnhandledSongHeadline =
+    isLiveSong &&
+    station &&
+    nowPlaying?.stationuuid === station.stationuuid &&
+    nowPlaying.kind === 'song' &&
+    looksLikeUnhandledMetadata(headline);
+  if (RAW_ATTR_GUARD.test(headline) || isUnhandledSongHeadline) {
     headline = station?.name || CONFIG.copy.idleHeadline;
+    subline = CONFIG.copy.liveSubline;
+    isLiveSong = false;
   }
 
   const len = headline.length;
@@ -176,8 +184,8 @@ export function renderNowPlayingPoster(state) {
               ? `<button
                   class="btn-listen-on"
                   data-action="open-listen-modal"
-                  data-query="${escapeHtml(`${nowPlaying.artist} ${nowPlaying.title}`.trim())}"
-                  data-label="${escapeHtml(nowPlaying.title)}"
+                  data-query="${escapeHtml(toDisplayCase(`${nowPlaying.artist} ${nowPlaying.title}`.trim()))}"
+                  data-label="${escapeHtml(toDisplayCase(nowPlaying.title))}"
                   aria-label="Open track in a music app"
                 >
                   ${ICONS.external}
@@ -267,7 +275,9 @@ export function renderNowPlayingPoster(state) {
 
 export function renderListenModal(listenModal, releaseInfo = null) {
   if (!listenModal) return '';
-  const q = encodeURIComponent(listenModal.query || '');
+  const displayLabel = toDisplayCase(listenModal.label || listenModal.query);
+  const displayQuery = toDisplayCase(listenModal.query || '');
+  const q = encodeURIComponent(displayQuery);
   const discogsUrl = releaseInfo?.discogsUrl || `https://www.discogs.com/search/?q=${q}&type=release`;
   return `
     <div class="modal-backdrop" data-action="close-listen-modal" role="dialog" aria-modal="true" aria-labelledby="listen-modal-title">
@@ -275,7 +285,7 @@ export function renderListenModal(listenModal, releaseInfo = null) {
         <div class="modal-header">
           <div>
             <div class="modal-kicker">Listen on</div>
-            <h3 id="listen-modal-title" class="modal-title">${escapeHtml(listenModal.label || listenModal.query)}</h3>
+            <h3 id="listen-modal-title" class="modal-title">${escapeHtml(displayLabel)}</h3>
           </div>
           <button class="btn-icon-bare" data-action="close-listen-modal" aria-label="Close">
             ${ICONS.close}

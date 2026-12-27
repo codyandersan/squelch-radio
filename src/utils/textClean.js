@@ -251,6 +251,109 @@ export function formatDisplayStationName(name) {
   return out || name.trim();
 }
 
+const DISPLAY_ACRONYMS = new Set([
+  'DJ', 'MC', 'FM', 'UK', 'US', 'USA', 'NYC', 'LA', 'TV',
+  'II', 'III', 'IV', 'VIP', 'BBC', 'NTS', 'KIIS', 'EP', 'LP',
+  'HD', 'HQ', 'R&B', 'ID', 'OK',
+]);
+
+const DISPLAY_CONNECTORS = new Set([
+  'a', 'an', 'and', 'at', 'by', 'for', 'in', 'of', 'on', 'or', 'the', 'to', 'with', 'vs',
+]);
+
+const CONTRACTION_SUFFIXES = new Set(['ll', 've', 're', 'em']);
+
+function titleCaseSegment(segment, allowConnectorLower) {
+  if (!segment) return segment;
+  const upper = segment.toUpperCase();
+  if (DISPLAY_ACRONYMS.has(upper)) return upper;
+
+  const lower = segment.toLowerCase();
+  if (allowConnectorLower && DISPLAY_CONNECTORS.has(lower)) return lower;
+
+  // Handle apostrophe words: "DON'T" -> "Don't", "O'REILLY" -> "O'Reilly", "D'ANGELO" -> "D'Angelo"
+  if (lower.includes("'") || lower.includes('\u2019')) {
+    const parts = lower.split(/(['\u2019])/);
+    let out = '';
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      if (part === "'" || part === '\u2019') {
+        out += part;
+        continue;
+      }
+      if (!part) continue;
+      if (i === 0) {
+        out += part[0].toUpperCase() + part.slice(1);
+      } else {
+        const prevWord = i >= 2 ? parts[i - 2] : '';
+        const shouldCap =
+          prevWord.length === 1 &&
+          prevWord !== 'i' &&
+          part.length >= 2 &&
+          !CONTRACTION_SUFFIXES.has(part);
+        out += shouldCap ? part[0].toUpperCase() + part.slice(1) : part;
+      }
+    }
+    return out;
+  }
+
+  return lower[0].toUpperCase() + lower.slice(1);
+}
+
+/**
+ * Convert predominantly ALL-CAPS broadcast strings into natural Title Case.
+ * Leaves mixed-case strings untouched (e.g. "iPhone", "McCartney", "Housewife", "DeLaSoul").
+ */
+export function toDisplayCase(str) {
+  if (!str) return '';
+  const s = String(str).trim();
+  if (!s) return '';
+
+  if (!/[A-Z][^A-Za-z]*[A-Z]/.test(s) || /[a-z]/.test(s)) {
+    return s;
+  }
+
+  const tokens = s.split(/(\s+)/);
+  let seenWord = false;
+  let forceCapNext = true;
+
+  return tokens
+    .map((tok) => {
+      if (/^\s+$/.test(tok) || !tok) return tok;
+
+      const m = tok.match(/^([^\p{L}\p{N}]*)([\s\S]*?)([^\p{L}\p{N}]*)$/u);
+      const leading = m ? m[1] : '';
+      const core = m ? m[2] : tok;
+      const trailing = m ? m[3] : '';
+
+      if (!core) {
+        if (/[\-–—:(\[{]/.test(tok)) {
+          forceCapNext = true;
+        }
+        return tok;
+      }
+
+      const opensGroup = /[(\[{]/.test(leading);
+      const isFirstOrBoundary = !seenWord || forceCapNext || opensGroup;
+
+      const subParts = core.split(/([\-–—])/);
+      const transformed = subParts
+        .map((part, idx) => {
+          if (part === '-' || part === '–' || part === '—') return part;
+          const afterDash = idx > 0;
+          const allowConnectorLower = !isFirstOrBoundary && !afterDash;
+          return titleCaseSegment(part, allowConnectorLower);
+        })
+        .join('');
+
+      seenWord = true;
+      forceCapNext = /[:\-–—]$/.test(trailing);
+
+      return `${leading}${transformed}${trailing}`;
+    })
+    .join('');
+}
+
 export function getStationInitials(name) {
   const words = (formatDisplayStationName(name) || 'FM')
     .replace(/[^a-zA-Z0-9\s]/g, ' ')
@@ -290,6 +393,84 @@ function isSloganText(str) {
 
 function isAdText(str) {
   return CONFIG.talkDetection.adPatterns.some((re) => re.test(str || ''));
+}
+
+const ENCODER_PLACEHOLDER_RE =
+  /^(?:no\s*meta(?:data)?|stream\s*(?:offline|online|title|name|error|down)|auto\s*dj|autodj|buffering|connecting|loading|silence|dead\s*air|test\s*tone|default(?:\s*title)?|placeholder|untitled|unknown(?:\s*(?:artist|title|track))?|n\/a|none|null|undefined|station\s*id|legal\s*id|sweeper|jingle|bumper|promo|liner|toh|top\s+of\s+(?:the\s+)?hour|live\s+stream|live\s+broadcast|on\s+air|now\s+playing|offline|icecast|shoutcast|sam\s+broadcaster|radioboss|azuracast|centovacast)$/i;
+
+const CONFIG_KV_ATTR_RE = /\b[a-zA-Z_][a-zA-Z0-9_.-]{1,28}\s*=\s*(?:"[^"]*"|'[^']*'|[^\s;,]+)/;
+const MARKUP_OR_BRACE_RE = /[<>{}]|&(?:lt|gt|quot);|<\?xml|CDATA/i;
+const MEDIA_EXT_RE = /\.(?:mp3|aac|m3u8?|pls|ogg|opus|flac|wav|wma|xml|json)(?:\?|$|\b)/i;
+const FILE_PATH_RE = /^[a-z]:\\|^\/(?:var|usr|home|tmp|opt|stream|audio|radio)\//i;
+const URL_PROTO_RE = /^https?:\/\//i;
+const WWW_RE = /\bwww\./i;
+const IPV4_RE = /\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b/;
+const EMAIL_RE = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i;
+const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
+const LONG_HEX_RE = /[0-9a-f]{16,}/i;
+const CONFIG_TECH_RE =
+  /\b(?:mp3|aac\+?|ogg|opus|flac|wav|wma|khz|hz|kbps|bps|bitrate|samplerate|sample_rate|codec|mono|stereo|channels?|encoder|icecast|shoutcast|autodj|auto_dj|radioboss|azuracast|centovacast|trackid|metadata|buffer|host|port|mode)\b/i;
+const KV_COLON_SEGMENT_RE = /^[a-z_][a-z0-9_.-]{1,24}\s*:\s*\S+/i;
+const NUMERIC_SEGMENT_RE = /^\d+(?:\.\d+)?(?:\s*(?:kbps|hz|khz|ch|bps))?$/i;
+const SIMPLE_NUMERIC_TITLE_RE = /^\d{1,4}(?:[:/]\d{1,2})?$/;
+
+/**
+ * Returns true if the trimmed string looks like raw unhandled metadata,
+ * encoder/stream settings, config dumps, or system placeholders rather than
+ * a human-readable song or show title.
+ */
+export function looksLikeUnhandledMetadata(str) {
+  if (!str || typeof str !== 'string') return false;
+  const s = str.trim();
+  if (!s) return false;
+
+  // Key-value attribute/setting syntax (e.g. song_spot="M", bitrate=128, MediaBaseId=...)
+  if (CONFIG_KV_ATTR_RE.test(s)) return true;
+
+  // HTML/XML/JSON/template braces or escaped angle/quote entities
+  if (MARKUP_OR_BRACE_RE.test(s)) return true;
+
+  // Pipe/semicolon technical config dumps (e.g. AAC|48000|2 or bitrate:128;mode:stereo)
+  const delimSegments = s
+    .split(/[|;]/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (delimSegments.length >= 2) {
+    const hasTechWord = delimSegments.some((seg) => CONFIG_TECH_RE.test(seg));
+    const numericCount = delimSegments.filter((seg) => NUMERIC_SEGMENT_RE.test(seg)).length;
+    const kvColonCount = delimSegments.filter((seg) => KV_COLON_SEGMENT_RE.test(seg)).length;
+    if (
+      (delimSegments.length >= 3 && (hasTechWord || numericCount >= 2)) ||
+      (delimSegments.length >= 2 && hasTechWord && (/\d/.test(s) || kvColonCount >= 1)) ||
+      (delimSegments.length >= 2 && kvColonCount >= 2 && /\d/.test(s)) ||
+      numericCount >= 2
+    ) {
+      return true;
+    }
+  }
+
+  // File paths / media extensions
+  if (MEDIA_EXT_RE.test(s) || FILE_PATH_RE.test(s)) return true;
+
+  // URLs, emails, IPs, UUIDs
+  if (URL_PROTO_RE.test(s) || WWW_RE.test(s) || IPV4_RE.test(s) || EMAIL_RE.test(s) || UUID_RE.test(s)) {
+    return true;
+  }
+
+  // Encoder / broadcast status placeholders (whole-string or bracketed match)
+  const unbracketed = s
+    .replace(/^\[\s*(.+?)\s*\]$/, '$1')
+    .replace(/^\(\s*(.+?)\s*\)$/, '$1')
+    .trim();
+  if (ENCODER_PLACEHOLDER_RE.test(unbracketed)) return true;
+
+  // >= 16 consecutive hex/digit chars (hashes, IDs, tokens)
+  if (LONG_HEX_RE.test(s)) return true;
+
+  // Pure symbol/punctuation junk or non-title numeric dumps (allow simple titles like "1999", "2002", "4:44")
+  if (!/\p{L}/u.test(s) && !SIMPLE_NUMERIC_TITLE_RE.test(s)) return true;
+
+  return false;
 }
 
 function isUrlOrJunk(str) {
@@ -404,6 +585,19 @@ export function classifyBroadcast({
     };
   }
 
+  // 2.5. Unhandled metadata / encoder tags / config dumps / placeholders
+  // Checked AFTER extractStructuredIcy / cleanRawStreamTitle so valid structured tracks are extracted first.
+  if (looksLikeUnhandledMetadata(cleaned)) {
+    return {
+      kind: talkPrior ? 'talk' : 'live',
+      reason: 'unhandled-metadata',
+      artist: '',
+      title: '',
+      isRepeat: false,
+      structured,
+    };
+  }
+
   // 3. Bare URL or junk placeholder -> neutral LIVE
   if (isUrlOrJunk(cleaned)) {
     return {
@@ -435,6 +629,22 @@ export function classifyBroadcast({
 
   // 6. Inspect both halves of an "Artist - Title" split
   if (parsed.hasArtistTitleShape) {
+    // Never emit raw settings, tags, or placeholders inside artist or title halves
+    if (
+      looksLikeUnhandledMetadata(parsed.artist) ||
+      looksLikeUnhandledMetadata(parsed.title) ||
+      looksLikeUnhandledMetadata(stripRepeat(parsed.title))
+    ) {
+      return {
+        kind: talkPrior ? 'talk' : 'live',
+        reason: 'unhandled-metadata',
+        artist: '',
+        title: '',
+        isRepeat: false,
+        structured,
+      };
+    }
+
     // Identical halves without artwork (e.g. "Geico - Geico" or "Topdog - Topdog") -> ad/bumper
     if (
       artworkStatus !== 'found' &&

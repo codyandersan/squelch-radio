@@ -3,7 +3,7 @@
  * Routes:
  *   GET /api/health
  *   GET /api/ai-status
- *   GET /api/classify?station=...&raw=...&tags=...&provider=auto|cloudflare|gemini (edge-cached 7d)
+ *   GET /api/classify?station=...&raw=...&tags=...&provider=auto|cloudflare|gemini|gemini-decisions&extract=0|1 (edge-cached 7d)
  *   GET /api/now-playing?url=<streamUrl>   (ICY single-block metadata, edge-cached ~12s)
  *   GET /api/stream?url=<httpStreamUrl>    (HTTPS audio proxy for http:// streams)
  *   GET /api/artwork?artist=...&title=...  (Deezer + MusicBrainz fallback, edge-cached 24h)
@@ -40,8 +40,9 @@ function safeDecodeParam(value) {
   }
 }
 
-function normalizeProvider(raw) {
+function normalizeProvider(raw, { allowDecisions = false } = {}) {
   const p = String(raw || '').trim().toLowerCase();
+  if (allowDecisions && p === 'gemini-decisions') return p;
   return p === 'cloudflare' || p === 'gemini' || p === 'auto' ? p : 'auto';
 }
 
@@ -243,7 +244,8 @@ export default {
       const station = (url.searchParams.get('station') || '').trim().slice(0, 80);
       const tags = (url.searchParams.get('tags') || '').trim().slice(0, 80);
       const icyName = (url.searchParams.get('icy') || '').trim().slice(0, 60);
-      const provider = normalizeProvider(url.searchParams.get('provider'));
+      const provider = normalizeProvider(url.searchParams.get('provider'), { allowDecisions: true });
+      const needsExtraction = url.searchParams.get('extract') === '1';
 
       if (rawTitle.length < 3) {
         return jsonResponse({ ok: false, error: 'Title too short' }, 400, corsHeaders);
@@ -252,7 +254,7 @@ export default {
       const ttl = parseInt(env.AI_CACHE_TTL || '604800', 10); // 7 days
       const timeoutMs = parseInt(env.AI_TIMEOUT_MS || '12000', 10);
       const cacheKey = new Request(
-        `https://cache.signal-radio.internal/ai?p=${encodeURIComponent(provider)}&s=${encodeURIComponent(station.toLowerCase())}&t=${encodeURIComponent(tags.toLowerCase())}&i=${encodeURIComponent(icyName.toLowerCase())}&r=${encodeURIComponent(rawTitle.toLowerCase())}`,
+        `https://cache.signal-radio.internal/ai?v=2&p=${encodeURIComponent(provider)}&e=${needsExtraction ? '1' : '0'}&s=${encodeURIComponent(station.toLowerCase())}&t=${encodeURIComponent(tags.toLowerCase())}&i=${encodeURIComponent(icyName.toLowerCase())}&r=${encodeURIComponent(rawTitle.toLowerCase())}`,
       );
 
       const cached = await cache.match(cacheKey);
@@ -263,7 +265,11 @@ export default {
         return res;
       }
 
-      const result = await classifyWithAi({ station, tags, icyName, rawTitle, provider }, env, timeoutMs);
+      const result = await classifyWithAi(
+        { station, tags, icyName, rawTitle, provider, needsExtraction },
+        env,
+        timeoutMs,
+      );
       const response = jsonResponse(result, result.ok ? 200 : 503, corsHeaders, result.ok ? ttl : 0);
       if (result.ok) {
         ctx.waitUntil(cache.put(cacheKey, response.clone()));

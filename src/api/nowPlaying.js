@@ -9,7 +9,12 @@
  */
 
 import { CONFIG } from '../config.js';
-import { classifyBroadcast, cleanRawStreamTitle, parseTrackString } from '../utils/textClean.js';
+import {
+  classifyBroadcast,
+  cleanRawStreamTitle,
+  looksLikeUnhandledMetadata,
+  parseTrackString,
+} from '../utils/textClean.js';
 import { lookupSongArtwork } from './artwork.js';
 import { classifyTitleWithAi } from './aiClassifier.js';
 
@@ -102,6 +107,7 @@ export function createNowPlayingController({
     if (art.status === 'found') return false;
     if (final.structured?.songSpot) return false;
     if (final.reason === 'empty-on-music-station' || final.reason === 'empty-on-talk-station') return false;
+    if (final.reason === 'unhandled-metadata') return false;
     if (
       final.reason === 'station-slogan' ||
       final.reason === 'equals-station' ||
@@ -123,8 +129,9 @@ export function createNowPlayingController({
     // 1. Unsplit string on music or talk station
     if (final.kind === 'live' && final.title) return true;
     if (final.reason === 'unsplit-talk-prior') return true;
-    // 2. Split string with no artwork hit (could be Bollywood "Film - Song" or local sponsor ad)
+    // 2. Split string without confirmed artwork (could be Bollywood "Film - Song" or local sponsor ad)
     if (final.kind === 'song' && art.status === 'not-found') return true;
+    if (final.kind === 'song' && art.status !== 'found' && !final.structured?.songSpot) return true;
     return false;
   }
 
@@ -145,6 +152,7 @@ export function createNowPlayingController({
         artworkUrl: null,
         artworkStatus: 'none',
         isRepeat: false,
+        confidence: null,
         override,
         stationHeaders,
       };
@@ -256,6 +264,7 @@ export function createNowPlayingController({
       artworkStatus: art.status,
       isRepeat: final.isRepeat,
       songSpot: final.structured?.songSpot || '',
+      confidence: null,
       override,
       stationHeaders,
     };
@@ -276,6 +285,7 @@ export function createNowPlayingController({
         icyName,
         rawTitle,
         provider: aiCfg.provider || 'auto',
+        needsExtraction: !final.artist || final.kind !== 'song',
         signal: aiController.signal,
       });
 
@@ -284,8 +294,12 @@ export function createNowPlayingController({
         return;
       }
 
+      const forcedGarbage =
+        Boolean(aiRes.isGarbage) ||
+        (aiRes.kind === 'song' && looksLikeUnhandledMetadata(aiRes.title || final.title));
+
       let aiArt = art;
-      if (aiRes.kind === 'song' && art.status !== 'found') {
+      if (!forcedGarbage && aiRes.kind === 'song' && art.status !== 'found') {
         const qArtist = aiRes.artist || '';
         const qTitle = aiRes.title || aiRes.artworkQuery || '';
         if (qTitle) {
@@ -300,13 +314,23 @@ export function createNowPlayingController({
         return;
       }
 
-      const nextTitle = aiRes.title || (aiRes.kind === 'song' ? aiArt.matchedTitle || '' : '');
-      const nextArtworkUrl = aiRes.kind === 'song' ? aiArt.artworkUrl || null : null;
-      if (aiRes.kind === 'song' && !nextTitle && !nextArtworkUrl) {
+      const nextKind = forcedGarbage ? 'live' : aiRes.kind;
+      const nextArtist = forcedGarbage
+        ? ''
+        : aiRes.artist || (nextKind === 'song' ? aiArt.matchedArtist || '' : '');
+      const nextTitle = forcedGarbage
+        ? ''
+        : aiRes.title || (nextKind === 'song' ? aiArt.matchedTitle || '' : '');
+      const nextArtworkUrl = forcedGarbage
+        ? null
+        : nextKind === 'song'
+          ? aiArt.artworkUrl || null
+          : null;
+      if (!forcedGarbage && nextKind === 'song' && !nextTitle && !nextArtworkUrl) {
         return;
       }
 
-      if (aiRes.kind === 'song') {
+      if (nextKind === 'song') {
         bumperHoldRemaining = CONFIG.polling.bumperHoldPolls ?? 1;
       } else {
         bumperHoldRemaining = 0;
@@ -314,14 +338,17 @@ export function createNowPlayingController({
 
       const upgraded = {
         ...meta,
-        kind: aiRes.kind,
+        kind: nextKind,
         reason: `ai:${aiRes.provider}`,
-        artist: aiRes.artist || (aiRes.kind === 'song' ? aiArt.matchedArtist || '' : ''),
+        artist: nextArtist,
         title: nextTitle,
-        isRepeat: aiRes.isRepeat || meta.isRepeat,
+        isRepeat: forcedGarbage ? false : aiRes.isRepeat || meta.isRepeat,
         artworkUrl: nextArtworkUrl,
-        artworkSource: aiArt.source || meta.artworkSource,
-        artworkStatus: aiArt.status,
+        artworkSource: forcedGarbage ? null : aiArt.source || meta.artworkSource,
+        artworkStatus: forcedGarbage ? 'none' : aiArt.status,
+        confidence: aiRes.confidence ?? null,
+        probabilities: aiRes.probabilities ?? null,
+        isGarbage: Boolean(aiRes.isGarbage),
       };
       lastEmittedMeta = upgraded;
       onUpdate(upgraded);
@@ -380,6 +407,7 @@ export function createNowPlayingController({
           artworkUrl: null,
           artworkStatus: 'error',
           isRepeat: false,
+          confidence: null,
           override: (getStationOverride && getStationOverride(station.stationuuid)) || 'auto',
           workerError: true,
         });

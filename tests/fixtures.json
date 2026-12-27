@@ -151,5 +151,77 @@
       "override": "song"
     },
     "expectedKind": "song"
+  },
+  {
+    "name": "Encoder pipe metadata (AAC|48000|stereo)",
+    "input": {
+      "raw": "AAC|48000|stereo",
+      "stationName": "Test FM",
+      "stationTags": ["pop", "hits"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "Key-value stream status config string",
+    "input": {
+      "raw": "stream_status=offline;retry=5",
+      "stationName": "Test FM",
+      "stationTags": ["pop", "hits"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "AutoDJ placeholder",
+    "input": {
+      "raw": "AutoDJ",
+      "stationName": "Test FM",
+      "stationTags": ["pop", "hits"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "NO METADATA placeholder",
+    "input": {
+      "raw": "NO METADATA",
+      "stationName": "Test FM",
+      "stationTags": ["pop", "hits"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "Windows local file path",
+    "input": {
+      "raw": "C:\\Music\\track01.mp3",
+      "stationName": "Test FM",
+      "stationTags": ["pop", "hits"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "Bare UUID string",
+    "input": {
+      "raw": "550e8400-e29b-41d4-a716-446655440000",
+      "stationName": "Test FM",
+      "stationTags": ["pop", "hits"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "Raw XML track payload",
+    "input": {
+      "raw": "<?xml version=\"1.0\"?><track/>",
+      "stationName": "Test FM",
+      "stationTags": ["pop", "hits"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "Bare IP:port stream path",
+    "input": {
+      "raw": "192.168.1.10:8000/stream.aac",
+      "stationName": "Test FM",
+      "stationTags": ["pop", "hits"]
+    },
+    "expectedKind": "live"
   }
 ]
