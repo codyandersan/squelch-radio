@@ -5,6 +5,8 @@
  * extracts StreamTitle='...', and aborts the connection immediately.
  */
 
+import { fetchWithValidatedRedirects } from './security.js';
+
 const MAX_METAINT = 1024 * 1024; // 1 MiB safety cap so we never download unbounded audio
 const MAX_META_BYTES = 4080; // ICY protocol max: 255 * 16
 
@@ -125,18 +127,33 @@ export async function fetchIcyMetadata(targetUrl, timeoutMs = 6000) {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const res = await fetch(targetUrl, {
-      method: 'GET',
-      redirect: 'follow',
-      signal: controller.signal,
-      headers: {
-        'Icy-MetaData': '1',
-        'User-Agent': 'SquelchRadio/1.0 (https://github.com/codyandersan)',
-        Accept: '*/*',
+    const hopRes = await fetchWithValidatedRedirects(
+      targetUrl,
+      {
+        method: 'GET',
+        signal: controller.signal,
+        headers: {
+          'Icy-MetaData': '1',
+          'User-Agent': 'SquelchRadio/1.0 (https://github.com/codyandersan)',
+          Accept: '*/*',
+        },
       },
-    });
+      { allowedSchemes: ['http:', 'https:'] },
+    );
+
+    if (!hopRes.ok) {
+      controller.abort();
+      return {
+        ok: false,
+        status: hopRes.status || 502,
+        error: hopRes.error || 'Blocked or unreachable stream',
+      };
+    }
+
+    const res = hopRes.response;
 
     if (!res.ok) {
+      res.body?.cancel?.();
       controller.abort();
       return {
         ok: false,

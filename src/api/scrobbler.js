@@ -186,22 +186,38 @@ export function createScrobbleController({ getWorkerUrl, getAuth, onSessionInval
     isFlushing = true;
     let shouldReflush = false;
     try {
+      const bodyStr = JSON.stringify({
+        token: auth.token,
+        listenType: batch.length === 1 ? 'single' : 'import',
+        payload: batch.map((t) => ({
+          listened_at: t.timestamp,
+          track_metadata: buildTrackMetadata(t),
+        })),
+      });
       const res = await fetch(`${workerBase}/api/listenbrainz/submit`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          token: auth.token,
-          listenType: batch.length === 1 ? 'single' : 'import',
-          payload: batch.map((t) => ({
-            listened_at: t.timestamp,
-            track_metadata: buildTrackMetadata(t),
-          })),
-        }),
+        body: bodyStr,
+        ...(bodyStr.length < 32_768 ? { keepalive: true } : {}),
       });
       const data = await res.json().catch(() => null);
 
       if (res.status === 401 || data?.invalidToken) {
         onSessionInvalid?.();
+        return false;
+      }
+
+      if (res.status === 400) {
+        // Permanent malformed-payload rejection: drop this batch so it cannot wedge future scrobbles
+        const rejectedKeys = new Set(
+          batch.map((t) => `${t.timestamp}::${t.artist}::${t.title}`),
+        );
+        const current = loadQueue();
+        const remaining = current.filter(
+          (t) => !rejectedKeys.has(`${t.timestamp}::${t.artist}::${t.title}`),
+        );
+        saveQueue(remaining);
+        shouldReflush = remaining.length > 0;
         return false;
       }
 
@@ -236,7 +252,8 @@ export function createScrobbleController({ getWorkerUrl, getAuth, onSessionInval
   function onMetadata(meta, playerStatus) {
     const auth = getAuth?.();
     if (!auth?.token || !auth?.enabled) {
-      finalizeActiveTrack();
+      clearTimers();
+      activeTrack = null;
       return;
     }
 
@@ -254,8 +271,20 @@ export function createScrobbleController({ getWorkerUrl, getAuth, onSessionInval
       if (meta.durationSec && !activeTrack.durationSec) activeTrack.durationSec = meta.durationSec;
       if (meta.artworkStatus === 'found') activeTrack.artworkFound = true;
 
-      if (!activeTrack.nowPlayingSent && meta.artworkStatus === 'found' && nowPlayingTimer) {
-        scheduleNowPlaying(0);
+      if (playerStatus === 'playing') {
+        if (activeTrack.lastResumedAt == null) {
+          activeTrack.lastResumedAt = Date.now();
+        }
+        if (!activeTrack.nowPlayingSent) {
+          if (meta.artworkStatus === 'found') {
+            scheduleNowPlaying(0);
+          } else if (!nowPlayingTimer) {
+            scheduleNowPlaying(NOW_PLAYING_SETTLE_MS);
+          }
+        }
+        if (!activeTrack.scrobbled && !scrobbleTimer) {
+          scheduleScrobbleTimer();
+        }
       }
       return;
     }
@@ -315,8 +344,13 @@ export function createScrobbleController({ getWorkerUrl, getAuth, onSessionInval
     }
   }
 
-  function stop() {
-    finalizeActiveTrack();
+  function stop({ finalize = true } = {}) {
+    if (finalize) {
+      finalizeActiveTrack();
+    } else {
+      clearTimers();
+      activeTrack = null;
+    }
   }
 
   function getQueueLength() {

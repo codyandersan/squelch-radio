@@ -1,6 +1,6 @@
 /**
  * Edge feature clients for Worker endpoints:
- * - /api/release      (Discogs release / label / catalog lookup)
+ * - /api/track-links  (Direct YouTube Music track link lookup)
  * - /api/liner-notes  (AI station/track liner notes)
  * - /api/vibe-match   (AI natural-language vibe -> filter query)
  * - Live Preview Prober (lazy, low-concurrency ICY preview for visible cards)
@@ -8,8 +8,8 @@
 
 import { classifyBroadcast } from '../utils/textClean.js';
 
-const releaseCache = new Map();
 const linerNotesCache = new Map();
+const trackLinksCache = new Map();
 
 function cleanBaseUrl(workerBaseUrl) {
   return String(workerBaseUrl || '').trim().replace(/\/+$/, '');
@@ -28,20 +28,20 @@ function setBoundedCache(map, key, value, maxSize = 200) {
 }
 
 /**
- * Fetch Discogs / release metadata from Worker `/api/release`.
- * Cached in memory per normalized `artist::title`.
+ * Resolve direct YouTube Music track link via Worker `/api/track-links`
+ * (zero-key InnerTube Songs search, edge-cached 7 days + bounded in-memory cache).
  */
-export async function fetchReleaseInfo({ workerBaseUrl, artist, title } = {}) {
+export async function fetchTrackDeepLinks({ workerBaseUrl, artist, title } = {}) {
   const base = cleanBaseUrl(workerBaseUrl);
   const normArtist = normalizeKeyPart(artist);
   const normTitle = normalizeKeyPart(title);
-  if (!base || !normTitle) {
-    return { found: false };
+  if (!base || !normArtist || !normTitle) {
+    return { found: false, links: null };
   }
 
   const cacheKey = `${normArtist}::${normTitle}`;
-  if (releaseCache.has(cacheKey)) {
-    return releaseCache.get(cacheKey);
+  if (trackLinksCache.has(cacheKey)) {
+    return trackLinksCache.get(cacheKey);
   }
 
   try {
@@ -49,26 +49,15 @@ export async function fetchReleaseInfo({ workerBaseUrl, artist, title } = {}) {
       artist: String(artist || '').trim().slice(0, 120),
       title: String(title || '').trim().slice(0, 140),
     });
-    const res = await fetch(`${base}/api/release?${params.toString()}`);
-    if (!res.ok) {
-      return { found: false };
-    }
+    const res = await fetch(`${base}/api/track-links?${params.toString()}`);
+    if (!res.ok) return { found: false, links: null };
     const data = await res.json();
-    const result = data && data.found
-      ? {
-          found: true,
-          label: data.label || '',
-          year: data.year || '',
-          catalogNumber: data.catalogNumber || '',
-          country: data.country || '',
-          releaseTitle: data.releaseTitle || '',
-          discogsUrl: data.discogsUrl || '',
-        }
-      : { found: false };
-    setBoundedCache(releaseCache, cacheKey, result, 200);
+    const links = data?.links && typeof data.links === 'object' ? data.links : null;
+    const result = data?.found && links ? { found: true, links } : { found: false, links: null };
+    setBoundedCache(trackLinksCache, cacheKey, result, 200);
     return result;
   } catch {
-    return { found: false };
+    return { found: false, links: null };
   }
 }
 

@@ -10,7 +10,7 @@ import { CONFIG } from '../config.js';
 import { createTtlCache } from '../utils/storage.js';
 import { normalizeForCompare, getStationInitials } from '../utils/textClean.js';
 
-const artworkCache = createTtlCache('signal_artwork_cache_v3', {
+const artworkCache = createTtlCache('signal_artwork_cache_v4', {
   ttlMs: CONFIG.cache.artworkTtlMs,
   maxEntries: CONFIG.cache.artworkMaxEntries,
 });
@@ -72,7 +72,101 @@ export function stripTitleDecorations(title) {
     .trim();
 }
 
-async function queryItunesOnce(term, expectedTitle, artistList, { exactTitleOnly = false } = {}) {
+/**
+ * Strict confidence check for direct Listen-on deep links.
+ * Requires non-empty expected artist & title, exact normalized (or decoration-stripped)
+ * title match, and direct artist token match (never album-only or title-only).
+ */
+export function isHighConfidenceTrackMatch({
+  expectedArtist = '',
+  expectedTitle = '',
+  matchedArtist = '',
+  matchedTitle = '',
+} = {}) {
+  const expArtistNorm = normalizeForCompare(expectedArtist);
+  const expTitleNorm = normalizeForCompare(expectedTitle);
+  const candArtistNorm = normalizeForCompare(matchedArtist);
+  const candTitleNorm = normalizeForCompare(matchedTitle);
+  if (!expArtistNorm || !expTitleNorm || !candArtistNorm || !candTitleNorm) return false;
+
+  const expTitleStripped = normalizeForCompare(stripTitleDecorations(expectedTitle));
+  const candTitleStripped = normalizeForCompare(stripTitleDecorations(matchedTitle));
+  const titleExact =
+    candTitleNorm === expTitleNorm ||
+    (expTitleStripped.length >= 2 && candTitleStripped === expTitleStripped);
+  if (!titleExact) return false;
+
+  if (candArtistNorm === expArtistNorm) return true;
+
+  const expArtists = splitArtists(expectedArtist);
+  const candArtists = splitArtists(matchedArtist);
+  if (!expArtists.length || !candArtists.length) return false;
+
+  return expArtists.some((ea) =>
+    candArtists.some((ca) => {
+      if (ea === ca) return true;
+      const shorter = ea.length <= ca.length ? ea : ca;
+      const longer = ea.length <= ca.length ? ca : ea;
+      if (shorter.length < 4) return false;
+      const shortWords = shorter.split(/\s+/).filter(Boolean);
+      const longWordSet = new Set(longer.split(/\s+/).filter(Boolean));
+      return shortWords.length > 0 && shortWords.every((w) => longWordSet.has(w));
+    }),
+  );
+}
+
+/**
+ * Validate and normalize a direct platform track URL.
+ * Returns '' if invalid, non-HTTPS, or not a direct track/release URL.
+ */
+export function sanitizeDeepLinkUrl(rawUrl, platform) {
+  const raw = String(rawUrl || '').trim();
+  if (!raw || raw.length > 512) return '';
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+    const host = parsed.hostname.toLowerCase();
+
+    if (platform === 'appleMusic') {
+      if (host !== 'music.apple.com' && host !== 'itunes.apple.com') return '';
+      const hasTrackPath =
+        /\/song\/[^/]+\/\d+/i.test(parsed.pathname) ||
+        /\/song\/\d+/i.test(parsed.pathname) ||
+        (/\/album\//i.test(parsed.pathname) && /^\d+$/.test(parsed.searchParams.get('i') || ''));
+      if (!hasTrackPath) return '';
+      const out = new URL(parsed.href);
+      out.protocol = 'https:';
+      out.hostname = 'music.apple.com';
+      return out.href;
+    }
+
+    if (platform === 'spotify') {
+      if (host !== 'open.spotify.com') return '';
+      const m = parsed.pathname.match(/^\/track\/([A-Za-z0-9]{10,40})(?:\/|$)/);
+      return m ? `https://open.spotify.com/track/${m[1]}` : '';
+    }
+
+    if (platform === 'youtubeMusic') {
+      if (host !== 'music.youtube.com' && host !== 'www.youtube.com' && host !== 'youtube.com') {
+        return '';
+      }
+      const vid = parsed.searchParams.get('v') || '';
+      return /^[A-Za-z0-9_-]{11}$/.test(vid) ? `https://music.youtube.com/watch?v=${vid}` : '';
+    }
+
+    if (platform === 'deezer') {
+      if (host !== 'www.deezer.com' && host !== 'deezer.com') return '';
+      const m = parsed.pathname.match(/^\/(?:[a-z]{2}\/)?track\/(\d+)(?:\/|$)/i);
+      return m ? `https://www.deezer.com/track/${m[1]}` : '';
+    }
+
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+async function queryItunesOnce(term, expectedArtist, expectedTitle, artistList, { exactTitleOnly = false } = {}) {
   const itunesUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&entity=song&limit=6`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 4500);
@@ -123,6 +217,15 @@ async function queryItunesOnce(term, expectedTitle, artistList, { exactTitleOnly
     });
 
     if (!match) return { error: false, match: null };
+    const highConfidence = isHighConfidenceTrackMatch({
+      expectedArtist,
+      expectedTitle,
+      matchedArtist: match.artistName,
+      matchedTitle: match.trackName,
+    });
+    const appleMusicUrl = highConfidence
+      ? sanitizeDeepLinkUrl(match.trackViewUrl, 'appleMusic')
+      : '';
     return {
       error: false,
       match: {
@@ -130,6 +233,12 @@ async function queryItunesOnce(term, expectedTitle, artistList, { exactTitleOnly
         source: 'itunes',
         matchedArtist: match.artistName,
         matchedTitle: match.trackName,
+        album: match.collectionName || '',
+        durationMs: Number(match.trackTimeMillis) || 0,
+        trackId: match.trackId ? String(match.trackId) : '',
+        ...(appleMusicUrl
+          ? { trackViewUrl: appleMusicUrl, deepLinks: { appleMusic: appleMusicUrl } }
+          : {}),
       },
     };
   } catch {
@@ -183,7 +292,7 @@ export async function lookupSongArtwork(artist, title, { workerBaseUrl, dataSave
     if (!key || seenTerms.has(key)) continue;
     seenTerms.add(key);
 
-    const { error, match } = await queryItunesOnce(q.term, title, q.verifyArtists, {
+    const { error, match } = await queryItunesOnce(q.term, artist, title, q.verifyArtists, {
       exactTitleOnly: Boolean(q.exactTitleOnly),
     });
     if (error) networkError = true;

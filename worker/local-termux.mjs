@@ -37,7 +37,8 @@ function loadDotEnv() {
 
 const dotEnv = loadDotEnv();
 
-// Simple in-memory edge cache shim for local Node execution
+// Simple bounded in-memory edge cache shim for local Node execution
+const MAX_MEM_CACHE_ENTRIES = 500;
 const memCache = new Map();
 globalThis.caches = {
   default: {
@@ -57,6 +58,10 @@ globalThis.caches = {
       const m = cc.match(/max-age=(\d+)/i);
       const ttlSec = m ? Number(m[1]) : 15;
       const body = await res.arrayBuffer();
+      if (memCache.size >= MAX_MEM_CACHE_ENTRIES && !memCache.has(key)) {
+        const oldest = memCache.keys().next().value;
+        if (oldest !== undefined) memCache.delete(oldest);
+      }
       memCache.set(key, {
         status: res.status,
         headers: Object.fromEntries(res.headers.entries()),

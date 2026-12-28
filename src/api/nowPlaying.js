@@ -35,6 +35,7 @@ export function createNowPlayingController({
   let aiAbortController = null;
   let lastSupported = true;
   let lastUnsupportedUuid = null;
+  let processSeq = 0;
 
   // Anti-flicker hysteresis state (per active station)
   let lastEmittedMeta = null;
@@ -137,6 +138,7 @@ export function createNowPlayingController({
 
   async function processRawTitle(rawTitle, { supported = true, stationHeaders = null, forceEmit = false } = {}) {
     if (!activeStation) return;
+    const seq = ++processSeq;
     const station = activeStation;
     const override = (getStationOverride && getStationOverride(station.stationuuid)) || 'auto';
     const icyName = stationHeaders?.icyName || '';
@@ -203,7 +205,7 @@ export function createNowPlayingController({
       });
     }
 
-    if (!activeStation || activeStation.stationuuid !== station.stationuuid) return;
+    if (seq !== processSeq || !activeStation || activeStation.stationuuid !== station.stationuuid) return;
 
     // Pass 2: final local classification incorporating artwork bonus
     let final = classifyBroadcast({
@@ -264,6 +266,8 @@ export function createNowPlayingController({
       artworkUrl: final.kind === 'song' ? art.artworkUrl || null : null,
       artworkSource: art.source || null,
       artworkStatus: art.status,
+      trackViewUrl: final.kind === 'song' ? art.trackViewUrl || '' : '',
+      deepLinks: final.kind === 'song' && art.deepLinks ? { ...art.deepLinks } : null,
       isRepeat: final.isRepeat,
       songSpot: final.structured?.songSpot || '',
       confidence: null,
@@ -292,7 +296,13 @@ export function createNowPlayingController({
       });
 
       if (aiAbortController === aiController) aiAbortController = null;
-      if (!aiRes || !activeStation || activeStation.stationuuid !== station.stationuuid || lastRawTitle !== rawTitle) {
+      if (
+        !aiRes ||
+        seq !== processSeq ||
+        !activeStation ||
+        activeStation.stationuuid !== station.stationuuid ||
+        lastRawTitle !== rawTitle
+      ) {
         return;
       }
 
@@ -302,8 +312,8 @@ export function createNowPlayingController({
 
       let aiArt = art;
       if (!forcedGarbage && aiRes.kind === 'song' && art.status !== 'found') {
-        const qArtist = aiRes.artist || '';
-        const qTitle = aiRes.title || aiRes.artworkQuery || '';
+        const qArtist = aiRes.artist || final.artist || '';
+        const qTitle = aiRes.title || aiRes.artworkQuery || final.title || '';
         if (qTitle) {
           aiArt = await lookupSongArtwork(qArtist, qTitle, {
             workerBaseUrl: getWorkerUrl(),
@@ -312,17 +322,32 @@ export function createNowPlayingController({
         }
       }
 
-      if (!activeStation || activeStation.stationuuid !== station.stationuuid || lastRawTitle !== rawTitle) {
+      if (
+        seq !== processSeq ||
+        !activeStation ||
+        activeStation.stationuuid !== station.stationuuid ||
+        lastRawTitle !== rawTitle
+      ) {
         return;
       }
 
       const nextKind = forcedGarbage ? 'live' : aiRes.kind;
       const nextArtist = forcedGarbage
         ? ''
-        : aiRes.artist || (nextKind === 'song' ? aiArt.matchedArtist || '' : '');
+        : nextKind === 'song'
+          ? aiRes.artist || final.artist || aiArt.matchedArtist || ''
+          : nextKind === 'show' || nextKind === 'talk'
+            ? aiRes.artist || final.artist || ''
+            : '';
       const nextTitle = forcedGarbage
         ? ''
-        : aiRes.title || (nextKind === 'song' ? aiArt.matchedTitle || '' : '');
+        : nextKind === 'song'
+          ? aiRes.title || final.title || aiArt.matchedTitle || ''
+          : nextKind === 'show' || nextKind === 'talk'
+            ? aiRes.title || final.title || ''
+            : nextKind === 'live'
+              ? aiRes.title || ''
+              : '';
       const nextArtworkUrl = forcedGarbage
         ? null
         : nextKind === 'song'
@@ -354,6 +379,11 @@ export function createNowPlayingController({
         artworkUrl: nextArtworkUrl,
         artworkSource: forcedGarbage ? null : aiArt.source || meta.artworkSource,
         artworkStatus: forcedGarbage ? 'none' : aiArt.status,
+        trackViewUrl: !forcedGarbage && nextKind === 'song' ? aiArt.trackViewUrl || meta.trackViewUrl || '' : '',
+        deepLinks:
+          !forcedGarbage && nextKind === 'song' && (aiArt.deepLinks || meta.deepLinks)
+            ? { ...(meta.deepLinks || {}), ...(aiArt.deepLinks || {}) }
+            : null,
         confidence: aiRes.confidence ?? null,
         probabilities: aiRes.probabilities ?? null,
         isGarbage: Boolean(aiRes.isGarbage),
@@ -441,6 +471,7 @@ export function createNowPlayingController({
 
   return {
     start(station) {
+      processSeq += 1;
       activeStation = station;
       isPlaying = true;
       consecutiveFailures = 0;
@@ -456,6 +487,7 @@ export function createNowPlayingController({
       pollOnce();
     },
     stop() {
+      processSeq += 1;
       isPlaying = false;
       clearTimer();
       cancelInFlight();
@@ -479,6 +511,7 @@ export function createNowPlayingController({
       processRawTitle(rawTitle, { supported: true });
     },
     destroy() {
+      processSeq += 1;
       clearTimer();
       cancelInFlight();
       cancelAiInFlight();

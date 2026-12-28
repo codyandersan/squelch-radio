@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { validateTargetUrl, isOriginAllowed } from '../worker/src/security.js';
+import { validateTargetUrl, isOriginAllowed, fetchWithValidatedRedirects } from '../worker/src/security.js';
 import { readOneIcyBlock, parseIcyMetadataString, decodeIcyBytes } from '../worker/src/icy.js';
 import { extractBestIconFromHtml } from '../worker/src/faviconProxy.js';
 import {
@@ -22,7 +22,12 @@ import {
   hasNonLatinScript,
   looksLikeUnhandledMetadata,
 } from '../src/utils/textClean.js';
-import { splitArtists, stripTitleDecorations } from '../src/api/artwork.js';
+import {
+  splitArtists,
+  stripTitleDecorations,
+  isHighConfidenceTrackMatch,
+  sanitizeDeepLinkUrl,
+} from '../src/api/artwork.js';
 import { filterAndDedupeStations } from '../src/api/radioBrowser.js';
 import { clampInkColor, relativeLuminance, hexToRgb, pickCuratedInk } from '../src/ui/colorSampler.js';
 import {
@@ -31,12 +36,16 @@ import {
   parseEdgeBroadcastTitle,
   renderLiveBadgeSvg,
   renderLiveOgSvg,
+  extractYoutubeMusicCandidates,
+  isStrictTrackMatch,
+  lookupYoutubeMusicTrack,
 } from '../worker/src/edgeExtras.js';
 import worker from '../worker/src/index.js';
 import { parseCustomStreamUrl, parsePlaylistText, exportStationsToM3u } from '../src/utils/playlist.js';
 import { createLivePreviewProber } from '../src/api/edgeFeatures.js';
 import { getIsoWeekKey, computeWeeklyReceipt } from '../src/ui/pressingReceipt.js';
-import { renderNowPlayingPoster, renderListenModal } from '../src/ui/nowPlayingView.js';
+import { renderNowPlayingPoster, renderListenModal, buildListenLinks } from '../src/ui/nowPlayingView.js';
+import { renderSettingsView } from '../src/ui/drawers.js';
 import { exportCollectorPosterPng } from '../src/ui/posterStudio.js';
 import { isEligibleSong, createScrobbleController } from '../src/api/scrobbler.js';
 
@@ -466,22 +475,23 @@ test('pressingReceipt.js computes ISO week keys and 7-day ledger totals', () => 
   assert.equal(receipt.topStations[0].count, 2);
 });
 
-test('Now Playing poster omits sleeve catalog stamp while Listen-on modal keeps Discogs link', () => {
+test('Now Playing poster omits sleeve catalog stamp and Listen-on modal omits Discogs', () => {
   const station = { stationuuid: '960e57c5-0601-11e8-ae97-52543be04c81', name: '102.7 KIIS FM', countrycode: 'US', codec: 'AAC', bitrate: 128, tags: ['pop'] };
-  const releaseInfo = { found: true, label: 'Republic Records', year: '2026', catalogNumber: 'CAT-1', country: 'US', discogsUrl: 'https://www.discogs.com/release/123' };
   const posterHtml = renderNowPlayingPoster({
     player: { status: 'playing', station, volume: 0.8, muted: false },
     nowPlaying: { stationuuid: station.stationuuid, kind: 'song', artist: 'Ariana Grande', title: 'Hate That I Made You Love Me', artworkUrl: '' },
     stationThumb: '',
     isFavourite: false,
     offline: false,
-    releaseInfo,
   });
   assert.doesNotMatch(posterHtml, /poster-sleeve-stamp/);
   assert.doesNotMatch(posterHtml, /Republic Records/i);
 
-  const modalHtml = renderListenModal({ query: 'Ariana Grande Hate That I Made You Love Me', label: 'Hate That I Made You Love Me' }, releaseInfo);
-  assert.match(modalHtml, /https:\/\/www\.discogs\.com\/release\/123/);
+  const modalHtml = renderListenModal({ query: 'Ariana Grande Hate That I Made You Love Me', label: 'Hate That I Made You Love Me' });
+  assert.doesNotMatch(modalHtml, /discogs/i);
+  assert.match(modalHtml, /open\.spotify\.com\/search\/.+\/tracks/);
+  assert.match(modalHtml, /music\.youtube\.com\/search\?q=/);
+  assert.match(modalHtml, /music\.apple\.com\/search\?term=/);
 });
 
 test('Regression: HTML entity decoding guards code points and preserves &quot; inside structured ICY metadata', () => {
@@ -895,4 +905,341 @@ test('Scrobbler enforces 30s early-change minimum and 45s playback threshold', a
     }
     globalThis.fetch = prevFetch;
   }
+});
+
+test('Direct Listen-on deep links verify strict confidence, sanitize URLs, and fall back safely to search', () => {
+  // High-confidence exact & decoration-stripped matches
+  assert.equal(
+    isHighConfidenceTrackMatch({
+      expectedArtist: 'Daft Punk feat. Pharrell Williams',
+      expectedTitle: 'Get Lucky (Radio Edit)',
+      matchedArtist: 'Daft Punk',
+      matchedTitle: 'Get Lucky',
+    }),
+    true,
+  );
+
+  // Reject uncertain matches (empty artist, different song, different artist)
+  assert.equal(
+    isHighConfidenceTrackMatch({
+      expectedArtist: '',
+      expectedTitle: 'Get Lucky',
+      matchedArtist: 'Daft Punk',
+      matchedTitle: 'Get Lucky',
+    }),
+    false,
+  );
+  assert.equal(
+    isHighConfidenceTrackMatch({
+      expectedArtist: 'Daft Punk',
+      expectedTitle: 'Get Lucky',
+      matchedArtist: 'Daft Punk',
+      matchedTitle: 'Get Lucky Tonight',
+    }),
+    false,
+  );
+  assert.equal(
+    isHighConfidenceTrackMatch({
+      expectedArtist: 'Bollywood Movie',
+      expectedTitle: 'Kesariya',
+      matchedArtist: 'Arijit Singh',
+      matchedTitle: 'Kesariya',
+    }),
+    false,
+  );
+
+  // URL sanitization per platform
+  assert.equal(
+    sanitizeDeepLinkUrl('https://itunes.apple.com/us/album/get-lucky/617154241?i=617154366&uo=4', 'appleMusic'),
+    'https://music.apple.com/us/album/get-lucky/617154241?i=617154366&uo=4',
+  );
+  assert.equal(
+    sanitizeDeepLinkUrl('https://music.apple.com/us/album/random-access-memories/617154241', 'appleMusic'),
+    '',
+  );
+  assert.equal(
+    sanitizeDeepLinkUrl('https://open.spotify.com/track/69kOkLUCkxIZYexIgSG8rq?si=abc', 'spotify'),
+    'https://open.spotify.com/track/69kOkLUCkxIZYexIgSG8rq',
+  );
+  assert.equal(
+    sanitizeDeepLinkUrl('https://open.spotify.com/artist/4tZwfgrHOc3mvqYlEYSvVi', 'spotify'),
+    '',
+  );
+  assert.equal(
+    sanitizeDeepLinkUrl('https://www.youtube.com/watch?v=5NV6Rdv1a3I&list=RD', 'youtubeMusic'),
+    'https://music.youtube.com/watch?v=5NV6Rdv1a3I',
+  );
+  assert.equal(sanitizeDeepLinkUrl('https://evil.example/track/123', 'spotify'), '');
+
+  // Worker YouTube Music candidate extraction & strict matching
+  const ytmPayload = {
+    contents: {
+      tabbedSearchResultsRenderer: {
+        tabs: [
+          {
+            tabRenderer: {
+              content: {
+                sectionListRenderer: {
+                  contents: [
+                    {
+                      musicShelfRenderer: {
+                        contents: [
+                          {
+                            musicResponsiveListItemRenderer: {
+                              playlistItemData: { videoId: '4D7u5KF7SP8' },
+                              flexColumns: [
+                                { musicResponsiveListItemFlexColumnRenderer: { text: { runs: [{ text: 'Get Lucky (feat. Pharrell Williams)' }] } } },
+                                { musicResponsiveListItemFlexColumnRenderer: { text: { runs: [{ text: 'Daft Punk • Random Access Memories • 6:10' }] } } },
+                              ],
+                            },
+                          },
+                          {
+                            musicResponsiveListItemRenderer: {
+                              playlistItemData: { videoId: 'bad' },
+                              flexColumns: [
+                                { musicResponsiveListItemFlexColumnRenderer: { text: { runs: [{ text: 'Invalid ID' }] } } },
+                                { musicResponsiveListItemFlexColumnRenderer: { text: { runs: [{ text: 'Daft Punk' }] } } },
+                              ],
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        ],
+      },
+    },
+  };
+  const ytmCandidates = extractYoutubeMusicCandidates(ytmPayload);
+  assert.equal(ytmCandidates.length, 1);
+  assert.equal(ytmCandidates[0].videoId, '4D7u5KF7SP8');
+  assert.equal(isStrictTrackMatch('Daft Punk', 'Get Lucky', ytmCandidates[0].artist, ytmCandidates[0].title), true);
+  assert.equal(isStrictTrackMatch('Wrong Artist', 'Get Lucky', ytmCandidates[0].artist, ytmCandidates[0].title), false);
+
+  // buildListenLinks + renderListenModal implicit direct vs search fallback (no Discogs, no literal "Direct" label)
+  const directLinks = buildListenLinks({
+    query: 'Daft Punk Get Lucky',
+    label: 'Get Lucky',
+    links: {
+      youtubeMusic: 'https://music.youtube.com/watch?v=4D7u5KF7SP8',
+      appleMusic: 'https://music.apple.com/us/song/get-lucky/617154366',
+    },
+  });
+  assert.equal(directLinks.spotify.direct, false);
+  assert.match(directLinks.spotify.url, /^https:\/\/open\.spotify\.com\/search\/.+\/tracks$/);
+  assert.equal(directLinks.youtubeMusic.direct, true);
+  assert.equal(directLinks.youtubeMusic.url, 'https://music.youtube.com/watch?v=4D7u5KF7SP8');
+  assert.equal(directLinks.appleMusic.direct, true);
+  assert.equal(directLinks.appleMusic.url, 'https://music.apple.com/us/song/get-lucky/617154366');
+  assert.equal('discogs' in directLinks, false);
+
+  const modalHtml = renderListenModal({
+    query: 'Daft Punk Get Lucky',
+    label: 'Get Lucky',
+    links: {
+      youtubeMusic: 'https://music.youtube.com/watch?v=4D7u5KF7SP8',
+      appleMusic: 'https://music.apple.com/us/song/get-lucky/617154366',
+    },
+  });
+  assert.doesNotMatch(modalHtml, /modal-service-tag|>Direct</i);
+  assert.doesNotMatch(modalHtml, /discogs/i);
+  assert.match(modalHtml, /https:\/\/music\.youtube\.com\/watch\?v=4D7u5KF7SP8/);
+  assert.match(modalHtml, /https:\/\/music\.apple\.com\/us\/song\/get-lucky\/617154366/);
+  assert.match(modalHtml, /https:\/\/open\.spotify\.com\/search\/Daft%20Punk%20Get%20Lucky\/tracks/);
+});
+
+test('Worker /api/track-links resolves verified YTM track, rejects missing params, removes /api/release, and blocks SSRF 302 hops', async () => {
+  const prevFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(null, {
+      status: 302,
+      headers: { Location: 'http://127.0.0.1:8080/internal-admin' },
+    });
+
+  try {
+    const hopRes = await fetchWithValidatedRedirects('https://public-radio.example.org/stream');
+    assert.equal(hopRes.ok, false);
+    assert.equal(hopRes.status, 400);
+    assert.match(hopRes.error, /Blocked redirect/i);
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+
+  const prevCaches = globalThis.caches;
+  globalThis.caches = { default: { async match() { return undefined; }, async put() {} } };
+  try {
+    const badRes = await worker.fetch(
+      new Request('https://worker.example.com/api/track-links?artist=Queen', {
+        headers: { Origin: 'http://127.0.0.1:5173' },
+      }),
+      { ALLOWED_ORIGINS: 'http://127.0.0.1:5173' },
+      { waitUntil() {} },
+    );
+    assert.equal(badRes.status, 400);
+
+    const removedReleaseRes = await worker.fetch(
+      new Request('https://worker.example.com/api/release?artist=Queen&title=Heroes', {
+        headers: { Origin: 'http://127.0.0.1:5173' },
+      }),
+      { ALLOWED_ORIGINS: 'http://127.0.0.1:5173' },
+      { waitUntil() {} },
+    );
+    assert.equal(removedReleaseRes.status, 404);
+
+    globalThis.fetch = async () =>
+      new Response(
+        JSON.stringify({
+          contents: {
+            tabbedSearchResultsRenderer: {
+              tabs: [
+                {
+                  tabRenderer: {
+                    content: {
+                      sectionListRenderer: {
+                        contents: [
+                          {
+                            musicShelfRenderer: {
+                              contents: [
+                                {
+                                  musicResponsiveListItemRenderer: {
+                                    playlistItemData: { videoId: 'J7p4bzqLvCw' },
+                                    flexColumns: [
+                                      { musicResponsiveListItemFlexColumnRenderer: { text: { runs: [{ text: 'Blinding Lights' }] } } },
+                                      { musicResponsiveListItemFlexColumnRenderer: { text: { runs: [{ text: 'The Weeknd • After Hours • 3:22' }] } } },
+                                    ],
+                                  },
+                                },
+                              ],
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+
+    const found = await lookupYoutubeMusicTrack('The Weeknd', 'Blinding Lights');
+    assert.equal(found.found, true);
+    assert.equal(found.links.youtubeMusic, 'https://music.youtube.com/watch?v=J7p4bzqLvCw');
+  } finally {
+    globalThis.caches = prevCaches;
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('Scrobbler stop({ finalize: false }), connecting->playing re-arm, and HTTP 400 queue eviction', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const prevStorageDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const prevFetch = globalThis.fetch;
+  const store = new Map();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem(k) { return store.has(k) ? store.get(k) : null; },
+      setItem(k, v) { store.set(k, String(v)); },
+      removeItem(k) { store.delete(k); },
+    },
+  });
+
+  let nextStatus = 200;
+  const submitted = [];
+  globalThis.fetch = async (_url, opts = {}) => {
+    const payload = JSON.parse(opts.body);
+    if (payload.listenType !== 'playing_now') {
+      submitted.push(payload);
+    }
+    return {
+      ok: nextStatus >= 200 && nextStatus < 300,
+      status: nextStatus,
+      async json() {
+        return nextStatus === 200 ? { ok: true } : { ok: false, error: 'Bad request' };
+      },
+    };
+  };
+  const drainMicrotasks = async () => {
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+  };
+
+  try {
+    const controller = createScrobbleController({
+      getWorkerUrl: () => 'http://127.0.0.1:8787',
+      getAuth: () => ({ enabled: true, token: 'lb-token-xyz' }),
+    });
+
+    // 1. Track starts during 'connecting', later receives same-track metadata in 'playing' -> arms 45s timer
+    controller.onMetadata(
+      { stationuuid: 'st1', kind: 'song', artist: 'Queen', title: 'Don\'t Stop Me Now', artworkStatus: 'found' },
+      'connecting',
+    );
+    t.mock.timers.tick(50_000);
+    await drainMicrotasks();
+    assert.equal(submitted.length, 0);
+
+    controller.onMetadata(
+      { stationuuid: 'st1', kind: 'song', artist: 'Queen', title: 'Don\'t Stop Me Now', artworkStatus: 'found' },
+      'playing',
+    );
+    t.mock.timers.tick(45_000);
+    await drainMicrotasks();
+    assert.equal(submitted.length, 1);
+
+    // 2. stop({ finalize: false }) discards >=30s track without scrobbling (used on Disconnect / Toggle Off)
+    controller.onMetadata(
+      { stationuuid: 'st1', kind: 'song', artist: 'Queen', title: 'Another One Bites the Dust', artworkStatus: 'found' },
+      'playing',
+    );
+    t.mock.timers.tick(35_000);
+    controller.stop({ finalize: false });
+    await drainMicrotasks();
+    assert.equal(submitted.length, 1);
+    assert.equal(controller.getQueueLength(), 0);
+
+    // 3. Permanent HTTP 400 drops rejected batch instead of wedging localStorage queue forever
+    nextStatus = 400;
+    controller.onMetadata(
+      { stationuuid: 'st1', kind: 'song', artist: 'Bad Artist', title: 'Malformed Track', artworkStatus: 'found' },
+      'playing',
+    );
+    t.mock.timers.tick(45_000);
+    await drainMicrotasks();
+    assert.equal(submitted.length, 2);
+    assert.equal(controller.getQueueLength(), 0);
+  } finally {
+    t.mock.timers.reset();
+    if (prevStorageDesc) {
+      Object.defineProperty(globalThis, 'localStorage', prevStorageDesc);
+    } else {
+      delete globalThis.localStorage;
+    }
+    globalThis.fetch = prevFetch;
+  }
+});
+
+test('Regression: Tools Diagnostics drawer wraps status list and actions inside .tools-diag-body', () => {
+  const html = renderSettingsView({
+    dataSaver: false,
+    player: { station: null, sleepEndsAt: null, sleepMinutes: null },
+    aiEnabled: true,
+    aiProvider: 'auto',
+    aiStatus: {
+      reachable: true,
+      cloudflare: { configured: false, model: '@cf/ibm-granite/granite-4.0-h-micro' },
+      gemini: { configured: true, model: 'gemini-flash-lite-latest' },
+    },
+    toolsDiagOpen: true,
+    squelchMode: 'off',
+    listenbrainz: { token: '', username: '', enabled: true, scrobbleCount: 0, lastScrobbled: '' },
+    listenbrainzQueueCount: 0,
+  });
+  assert.match(html, /<details class="tools-diag-drawer"[^>]*>[\s\S]*?<div class="tools-diag-body">[\s\S]*?<div class="api-status-list">[\s\S]*?<div class="settings-row">[\s\S]*?<\/div>\s*<\/details>/);
 });

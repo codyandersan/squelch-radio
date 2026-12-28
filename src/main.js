@@ -18,7 +18,7 @@ import { createScrobbleController } from './api/scrobbler.js';
 import { resolveStationThumbnail } from './api/artwork.js';
 import { fetchAiStatus, clearAiCache } from './api/aiClassifier.js';
 import {
-  fetchReleaseInfo,
+  fetchTrackDeepLinks,
   fetchVibeMatch,
   createLivePreviewProber,
 } from './api/edgeFeatures.js';
@@ -94,7 +94,6 @@ const state = {
   vibeMode: false,
   vibeNote: '',
   vibeLoading: false,
-  releaseInfo: null,
   accentHex: CONFIG.palette.defaultInk,
   offline: !navigator.onLine,
 
@@ -280,6 +279,7 @@ const scrobbler = createScrobbleController({
       lastScrobbled: '',
     };
     writeStorage('signal_listenbrainz_v1', state.listenbrainz);
+    scrobbler.stop({ finalize: false });
     showToast('ListenBrainz token rejected — reconnect in Tools.');
     if (!document.hidden && state.activeTab === 'settings') render();
   },
@@ -355,30 +355,61 @@ const nowPlayingCtrl = createNowPlayingController({
         (prevNp?.artist || '').toLowerCase() === (meta.artist || '').toLowerCase() &&
         prevNp?.stationuuid === meta.stationuuid;
 
-      if (!sameTrackAsPrev) {
-        state.releaseInfo = null;
+      if (sameTrackAsPrev && prevNp?.deepLinks) {
+        meta.deepLinks = { ...prevNp.deepLinks, ...(meta.deepLinks || {}) };
+        if (!meta.trackViewUrl && prevNp.trackViewUrl) {
+          meta.trackViewUrl = prevNp.trackViewUrl;
+        }
       }
 
-      if (!state.dataSaver && meta.artist && (!sameTrackAsPrev || !state.releaseInfo)) {
+      if (
+        !state.dataSaver &&
+        meta.artist &&
+        meta.title &&
+        !meta.deepLinks?.youtubeMusic
+      ) {
         const targetUuid = meta.stationuuid;
         const targetArtist = meta.artist;
         const targetTitle = meta.title;
-        fetchReleaseInfo({
+        fetchTrackDeepLinks({
           workerBaseUrl: state.workerUrl,
           artist: targetArtist,
           title: targetTitle,
         })
-          .then((info) => {
+          .then((res) => {
+            if (!res?.found || !res.links) return;
+            const merged = { ...(meta.deepLinks || {}), ...res.links };
             if (
-              state.player.station?.stationuuid !== targetUuid ||
-              state.nowPlaying?.kind !== 'song' ||
-              (state.nowPlaying?.artist || '') !== targetArtist ||
-              (state.nowPlaying?.title || '') !== targetTitle
+              state.player.station?.stationuuid === targetUuid &&
+              state.nowPlaying?.kind === 'song' &&
+              (state.nowPlaying?.artist || '') === targetArtist &&
+              (state.nowPlaying?.title || '') === targetTitle
             ) {
-              return;
+              state.nowPlaying = {
+                ...state.nowPlaying,
+                deepLinks: { ...(state.nowPlaying.deepLinks || {}), ...merged },
+              };
             }
-            state.releaseInfo = info?.found ? info : null;
-            if (!document.hidden && state.listenModal) render();
+            const histMatch = state.songHistory.find(
+              (h) =>
+                (h.artist || '').toLowerCase() === (targetArtist || '').toLowerCase() &&
+                (h.title || '').toLowerCase() === (targetTitle || '').toLowerCase(),
+            );
+            if (histMatch) {
+              histMatch.deepLinks = { ...(histMatch.deepLinks || {}), ...merged };
+              writeStorage('signal_song_history_v1', state.songHistory);
+            }
+            if (
+              state.listenModal &&
+              (state.listenModal.artist || '').toLowerCase() === targetArtist.toLowerCase() &&
+              (state.listenModal.title || '').toLowerCase() === targetTitle.toLowerCase()
+            ) {
+              state.listenModal = {
+                ...state.listenModal,
+                links: { ...(state.listenModal.links || {}), ...merged },
+              };
+              if (!document.hidden) render();
+            }
           })
           .catch(() => {});
       }
@@ -393,10 +424,16 @@ const nowPlayingCtrl = createNowPlayingController({
             artist: meta.artist,
             stationName: state.player.station?.name || '',
             stationuuid: meta.stationuuid,
+            trackViewUrl: meta.trackViewUrl || '',
+            deepLinks: meta.deepLinks ? { ...meta.deepLinks } : null,
             ts: Date.now(),
           },
           ...state.songHistory,
         ].slice(0, 100);
+        writeStorage('signal_song_history_v1', state.songHistory);
+      } else if (meta.deepLinks || meta.trackViewUrl) {
+        prev.trackViewUrl = meta.trackViewUrl || prev.trackViewUrl || '';
+        prev.deepLinks = { ...(prev.deepLinks || {}), ...(meta.deepLinks || {}) };
         writeStorage('signal_song_history_v1', state.songHistory);
       }
 
@@ -409,7 +446,6 @@ const nowPlayingCtrl = createNowPlayingController({
 
       await retintFromVisual(meta.artworkUrl || state.stationThumb, `${meta.artist}-${meta.title}`);
     } else if (meta.kind === 'show') {
-      state.releaseInfo = null;
       state.knownTracks[meta.stationuuid] = meta.title || state.player.station?.name || '';
       player.updateMediaSession({
         title: meta.title || state.player.station?.name || 'SQUELCH',
@@ -419,7 +455,6 @@ const nowPlayingCtrl = createNowPlayingController({
       });
       await retintFromVisual(state.stationThumb, meta.title || state.player.station?.name || 'show');
     } else if (meta.kind === 'ad') {
-      state.releaseInfo = null;
       state.knownTracks[meta.stationuuid] = CONFIG.copy.adHeadline;
       player.updateMediaSession({
         title: CONFIG.copy.adHeadline,
@@ -429,7 +464,6 @@ const nowPlayingCtrl = createNowPlayingController({
       });
       await retintFromVisual(state.stationThumb, state.player.station?.name || 'ad');
     } else if (meta.kind === 'talk') {
-      state.releaseInfo = null;
       state.knownTracks[meta.stationuuid] = CONFIG.copy.talkHeadline;
       player.updateMediaSession({
         title: CONFIG.copy.talkHeadline,
@@ -439,7 +473,6 @@ const nowPlayingCtrl = createNowPlayingController({
       });
       await retintFromVisual(state.stationThumb, state.player.station?.name || 'talk');
     } else if (meta.kind === 'live') {
-      state.releaseInfo = null;
       if (meta.title) state.knownTracks[meta.stationuuid] = meta.title;
       player.updateMediaSession({
         title: meta.title || state.player.station?.name || 'SQUELCH',
@@ -467,6 +500,7 @@ const player = createAudioPlayer({
     if (pState.status === 'playing' && prevStatus !== 'playing' && pState.station) {
       nowPlayingCtrl.start(pState.station);
     } else if (pState.status === 'paused' || pState.status === 'idle' || pState.status === 'dead-air') {
+      state.squelchMutedByApp = false;
       nowPlayingCtrl.stop();
     }
 
@@ -485,10 +519,11 @@ const player = createAudioPlayer({
 function playStation(station) {
   if (!station) return;
   const targetUuid = station.stationuuid;
+  nowPlayingCtrl.stop();
+  scrobbler.stop();
   state.nowPlaying = null;
   state.stationThumb = '';
   state.listenModal = null;
-  state.releaseInfo = null;
   if (state.squelchMutedByApp) {
     player.cancelSquelchFade({ restoreVolume: true });
     state.squelchMutedByApp = false;
@@ -670,7 +705,7 @@ function render() {
         </button>
       </nav>
     </div>
-    ${renderListenModal(state.listenModal, state.releaseInfo)}
+    ${renderListenModal(state.listenModal)}
     ${renderSquelchHelpModal(state.squelchHelpOpen)}
     ${renderOverrideModal({
       open: state.overrideModalOpen,
@@ -787,12 +822,63 @@ appEl.addEventListener('click', async (e) => {
     }
     case 'open-listen-modal': {
       lastModalTrigger = btn;
+      const source = btn.dataset.source || 'now-playing';
+      const isCurrentTrack = source !== 'history';
+      const histIdx = Number(btn.dataset.historyIndex);
+      const histItem =
+        source === 'history' && Number.isInteger(histIdx) ? state.songHistory[histIdx] : null;
+      const sourceLinks = isCurrentTrack
+        ? state.nowPlaying?.deepLinks || null
+        : histItem?.deepLinks || null;
+      const trackArtist = isCurrentTrack
+        ? state.nowPlaying?.artist || ''
+        : histItem?.artist || '';
+      const trackTitle = isCurrentTrack
+        ? state.nowPlaying?.title || ''
+        : histItem?.title || '';
+
       state.listenModal = {
         query: btn.dataset.query || '',
         label: btn.dataset.label || btn.dataset.query || '',
+        artist: trackArtist,
+        title: trackTitle,
+        links: sourceLinks ? { ...sourceLinks } : null,
       };
+      syncBrowserHistory({ push: true });
       render();
       appEl.querySelector('.modal-card a, .modal-card button')?.focus();
+
+      if (
+        !state.dataSaver &&
+        trackArtist &&
+        trackTitle &&
+        !sourceLinks?.youtubeMusic
+      ) {
+        fetchTrackDeepLinks({
+          workerBaseUrl: state.workerUrl,
+          artist: trackArtist,
+          title: trackTitle,
+        })
+          .then((res) => {
+            if (!res?.found || !res.links) return;
+            if (histItem) {
+              histItem.deepLinks = { ...(histItem.deepLinks || {}), ...res.links };
+              writeStorage('signal_song_history_v1', state.songHistory);
+            }
+            if (
+              state.listenModal &&
+              (state.listenModal.artist || '').toLowerCase() === trackArtist.toLowerCase() &&
+              (state.listenModal.title || '').toLowerCase() === trackTitle.toLowerCase()
+            ) {
+              state.listenModal = {
+                ...state.listenModal,
+                links: { ...(state.listenModal.links || {}), ...res.links },
+              };
+              if (!document.hidden) render();
+            }
+          })
+          .catch(() => {});
+      }
       break;
     }
     case 'close-listen-modal': {
@@ -810,6 +896,7 @@ appEl.addEventListener('click', async (e) => {
     }
     case 'open-squelch-help':
       state.squelchHelpOpen = true;
+      syncBrowserHistory({ push: true });
       render();
       break;
     case 'close-squelch-help': {
@@ -820,6 +907,7 @@ appEl.addEventListener('click', async (e) => {
     }
     case 'open-override-modal':
       state.overrideModalOpen = true;
+      syncBrowserHistory({ push: true });
       render();
       break;
     case 'close-override-modal': {
@@ -1188,20 +1276,13 @@ appEl.addEventListener('click', async (e) => {
         if (state.nowPlaying) scrobbler.onMetadata(state.nowPlaying, state.player.status);
         scrobbler.flushQueue();
       } else {
-        scrobbler.stop();
+        scrobbler.stop({ finalize: false });
       }
       state.listenbrainzQueueCount = scrobbler.getQueueLength();
       showToast(state.listenbrainz.enabled ? 'ListenBrainz scrobbling enabled.' : 'ListenBrainz scrobbling paused.');
       render();
       break;
     case 'listenbrainz-disconnect':
-      scrobbler.stop();
-      try {
-        localStorage.removeItem('signal_listenbrainz_v1');
-        localStorage.removeItem('signal_listenbrainz_queue_v1');
-      } catch {
-        // ignore
-      }
       state.listenbrainz = {
         token: '',
         username: '',
@@ -1209,6 +1290,13 @@ appEl.addEventListener('click', async (e) => {
         scrobbleCount: 0,
         lastScrobbled: '',
       };
+      try {
+        localStorage.removeItem('signal_listenbrainz_v1');
+        localStorage.removeItem('signal_listenbrainz_queue_v1');
+      } catch {
+        // ignore
+      }
+      scrobbler.stop({ finalize: false });
       state.listenbrainzQueueCount = 0;
       showToast('Disconnected from ListenBrainz.');
       render();
@@ -1487,8 +1575,11 @@ window.addEventListener('keydown', (e) => {
     if (s) {
       if (isFavourite(s.stationuuid)) {
         state.favourites = state.favourites.filter((f) => f.stationuuid !== s.stationuuid);
+        if (state.favourites.length === 0) state.editingSaved = false;
+        showToast('Removed from Saved.');
       } else {
         state.favourites = [s, ...state.favourites];
+        showToast('Saved station.');
       }
       writeStorage('signal_favs_v1', state.favourites);
       render();
@@ -1533,6 +1624,10 @@ function handleResumeVisible() {
 }
 document.addEventListener('visibilitychange', handleResumeVisible);
 window.addEventListener('pageshow', handleResumeVisible);
+window.addEventListener('pagehide', () => {
+  player.syncStats();
+  scrobbler.stop();
+});
 
 // Bootstrap
 async function boot() {

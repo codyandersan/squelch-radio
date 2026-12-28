@@ -4,7 +4,7 @@
  * og:image, twitter:image, or largest <link rel="icon">.
  */
 
-import { validateTargetUrl } from './security.js';
+import { fetchWithValidatedRedirects, validateTargetUrl } from './security.js';
 
 const MAX_HTML_BYTES = 64 * 1024;
 
@@ -87,18 +87,27 @@ export async function fetchStationIcon(homepageUrl, timeoutMs = 5000) {
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const res = await fetch(homepageUrl, {
-      method: 'GET',
-      redirect: 'follow',
-      signal: controller.signal,
-      headers: {
-        'User-Agent': 'SignalRadio/1.0 (https://github.com/signal-radio)',
-        Accept: 'text/html,application/xhtml+xml',
+    const hopRes = await fetchWithValidatedRedirects(
+      homepageUrl,
+      {
+        method: 'GET',
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'SquelchRadio/1.0 (https://github.com/codyandersan)',
+          Accept: 'text/html,application/xhtml+xml',
+        },
       },
-    });
-    if (!res.ok) return { iconUrl: null };
+      { allowedSchemes: ['http:', 'https:'] },
+    );
+    if (!hopRes.ok) return { iconUrl: null };
+    const res = hopRes.response;
+    if (!res.ok) {
+      res.body?.cancel?.();
+      return { iconUrl: null };
+    }
     const ct = res.headers.get('content-type') || '';
     if (!ct.includes('text/html') && !ct.includes('application/xhtml')) {
+      res.body?.cancel?.();
       controller.abort();
       return { iconUrl: null };
     }
@@ -106,7 +115,7 @@ export async function fetchStationIcon(homepageUrl, timeoutMs = 5000) {
     const html = await readHeadHtml(res);
     controller.abort();
 
-    const found = extractBestIconFromHtml(html, res.url || homepageUrl);
+    const found = extractBestIconFromHtml(html, hopRes.finalUrl || homepageUrl);
     return found || { iconUrl: null };
   } catch {
     return { iconUrl: null };

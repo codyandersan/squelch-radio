@@ -157,3 +157,55 @@ export function validateTargetUrl(rawUrl, { allowedSchemes = ['http:', 'https:']
 
   return { ok: true, url: parsed };
 }
+
+/**
+ * Perform fetch() with manual redirect hopping so every Location hop is
+ * re-validated against SSRF rules (prevents open-proxy 302 -> loopback bypasses).
+ */
+export async function fetchWithValidatedRedirects(
+  targetUrl,
+  fetchInit = {},
+  { allowedSchemes = ['http:', 'https:'], maxRedirects = 5 } = {},
+) {
+  const initialCheck = validateTargetUrl(targetUrl, { allowedSchemes });
+  if (!initialCheck.ok) {
+    return { ok: false, status: 400, error: initialCheck.error };
+  }
+
+  let currentUrl = initialCheck.url;
+  let upstream = null;
+
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    upstream = await fetch(currentUrl.href, {
+      ...fetchInit,
+      redirect: 'manual',
+    });
+
+    if ([301, 302, 303, 307, 308].includes(upstream.status)) {
+      upstream.body?.cancel?.();
+      if (hop === maxRedirects) {
+        return { ok: false, status: 502, error: 'Too many redirects' };
+      }
+      const location = upstream.headers.get('Location');
+      if (!location) {
+        return { ok: false, status: 502, error: 'Redirect missing Location header' };
+      }
+      let nextUrl;
+      try {
+        nextUrl = new URL(location, currentUrl.href).href;
+      } catch {
+        return { ok: false, status: 502, error: 'Invalid redirect URL' };
+      }
+      const nextCheck = validateTargetUrl(nextUrl, { allowedSchemes });
+      if (!nextCheck.ok) {
+        return { ok: false, status: 400, error: `Blocked redirect: ${nextCheck.error}` };
+      }
+      currentUrl = nextCheck.url;
+      continue;
+    }
+
+    return { ok: true, response: upstream, finalUrl: currentUrl.href };
+  }
+
+  return { ok: false, status: 502, error: 'Too many redirects' };
+}

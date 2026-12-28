@@ -870,6 +870,11 @@ button:disabled {
   border-color: var(--accent);
 }
 
+[data-theme='dark'] .btn-outline:hover:not(.is-active) {
+  background: var(--surface-raised);
+  color: var(--ink);
+}
+
 .btn-icon-only {
   width: 40px;
   height: 40px;
@@ -1102,7 +1107,7 @@ button:disabled {
   height: 34px;
   display: inline-grid;
   place-items: center;
-  border: 2px solid var(--rule-color);
+  border: var(--rule-thin);
   background: var(--surface);
   color: var(--ink);
   justify-self: start;
@@ -1204,14 +1209,19 @@ button:disabled {
 .station-thumb-box {
   width: 54px;
   height: 54px;
-  border: 2px solid currentColor;
+  border: var(--rule-thin);
+  border-color: currentColor;
   background: var(--accent);
   overflow: hidden;
   display: block;
 }
 
 [data-theme='dark'] .station-thumb-box {
-  border: 2px solid var(--rule-color);
+  border: var(--rule-thin);
+}
+
+.station-row.is-current .station-thumb-box {
+  border-color: var(--accent-ink);
 }
 
 .station-thumb {
@@ -1242,10 +1252,10 @@ button:disabled {
    ========================================================================== */
 
 .dial-panel {
-  padding: 20px 18px;
+  padding: var(--space-5) var(--pad-inline);
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: var(--space-5);
 }
 
 .dial-readout {
@@ -1502,8 +1512,8 @@ button:disabled {
 .stats-chart {
   display: grid;
   grid-template-columns: repeat(14, 1fr);
-  gap: 4px;
-  padding: 16px;
+  gap: var(--gap-micro);
+  padding: var(--pad-block) var(--pad-inline);
   height: 150px;
   border-bottom: var(--rule);
   background: var(--surface);
@@ -1556,9 +1566,7 @@ button:disabled {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
-  padding-bottom: 12px;
-  border-bottom: var(--rule-thin);
+  gap: var(--space-5);
 }
 
 .settings-toggle-row > div {
@@ -1570,22 +1578,28 @@ button:disabled {
   flex-shrink: 0;
 }
 
-.settings-toggle-row:last-child {
-  border-bottom: none;
-  padding-bottom: 0;
-}
-
 .fineprint-note {
   margin: 2px 0 0;
   font-size: 12px;
   color: var(--ink-muted);
 }
 
+.fineprint-note a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  font-weight: 600;
+}
+
+.fineprint-note a:hover {
+  color: var(--accent);
+}
+
 .shortcut-list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 10px;
-  padding: 14px 16px;
+  gap: var(--space-3);
+  padding: var(--pad-block) var(--pad-inline);
   margin: 0;
 }
 
@@ -1651,7 +1665,7 @@ button:disabled {
 .status-pill.is-ok {
   background: var(--accent);
   color: var(--accent-ink);
-  border-color: var(--poster-ink);
+  border-color: var(--rule-color);
 }
 
 [data-theme='dark'] .status-pill.is-ok {
@@ -1757,7 +1771,7 @@ button:disabled {
 
 .loading-bar,
 .empty-note {
-  padding: 20px 16px;
+  padding: var(--space-5) var(--pad-inline);
   font-weight: 700;
   font-size: 13px;
   letter-spacing: 0.06em;
@@ -1768,8 +1782,8 @@ button:disabled {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 8px 14px;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--pad-inline);
   border-bottom: var(--rule);
   background: var(--accent);
   color: var(--accent-ink);
@@ -1885,7 +1899,7 @@ button:disabled {
 
 /* 5. Vibe curator note banner */
 .vibe-note-banner {
-  padding: 8px 14px;
+  padding: var(--space-2) var(--pad-inline);
   border-bottom: var(--rule);
   background: var(--accent-tint);
   color: var(--ink);
@@ -1898,17 +1912,27 @@ button:disabled {
 .custom-stream-form {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 12px 14px;
+  gap: var(--gap-control);
+  padding: var(--space-3) var(--pad-inline);
   border-bottom: var(--rule);
   background: var(--surface);
+}
+
+.settings-card .custom-stream-form {
+  padding: 0;
+  border-bottom: none;
+  background: transparent;
+}
+
+.settings-card .custom-stream-input {
+  flex: 1 1 180px;
 }
 
 .custom-stream-input {
   flex: 1 1 100%;
   min-width: 0;
   padding: 8px 10px;
-  border: 2px solid var(--rule-color);
+  border: var(--rule-thin);
   background: var(--bg);
   color: var(--ink);
   font-size: 13px;
@@ -1977,7 +2001,7 @@ button:disabled {
 
 .receipt-tag {
   padding: 2px 6px;
-  border: 2px solid var(--rule-color);
+  border: var(--rule-thin);
   background: var(--accent);
   color: var(--accent-ink);
   font-size: 11px;
@@ -1999,6 +2023,10 @@ button:disabled {
 
 .receipt-rule--dashed {
   border-top: 2px dashed var(--rule-color);
+}
+
+[data-theme='dark'] .receipt-rule--dashed {
+  border-top-width: 1px;
 }
 
 .receipt-stats {
@@ -2142,7 +2170,7 @@ button:disabled {
   height: 26px;
   display: inline-grid;
   place-items: center;
-  border: 2px solid var(--rule-color);
+  border: var(--rule-thin);
   background: var(--surface);
   color: var(--ink);
   font-size: 13px;
@@ -2188,6 +2216,11 @@ button:disabled {
   border-top: var(--rule-thin);
   font-size: 12px;
   color: var(--ink-muted);
+}
+
+.squelch-help-note:first-child {
+  padding-top: 0;
+  border-top: none;
 }
 
 /* 10. Per-station metadata override pill, flag button & modal */
@@ -2311,11 +2344,19 @@ details[open] > .drawer-summary::before {
 }
 
 .tools-diag-body {
-  padding: var(--space-3);
   border-top: var(--rule-thin);
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
   background: var(--bg);
   color: var(--ink);
+}
+
+.tools-diag-body .api-status-list {
+  border: none;
+}
+
+.tools-diag-body .settings-row {
+  padding: var(--space-3);
+  border-top: var(--rule-thin);
+  background: var(--bg);
 }

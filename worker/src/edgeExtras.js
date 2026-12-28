@@ -1,6 +1,6 @@
 /**
  * Stateless edge extras for SQUELCH:
- *   1. MusicBrainz release metadata + Discogs link lookup
+ *   1. Direct YouTube Music track lookup (zero-key InnerTube Songs search)
  *   2. AI DJ liner notes generator (Workers AI / Gemini)
  *   3. AI natural-language vibe -> Radio Browser filter matcher
  *   4. Radio Browser station lookup by UUID
@@ -14,29 +14,63 @@ const UA = 'SquelchRadio/1.0 (https://github.com/codyandersan)';
 const DEFAULT_ACCENT = '#46ABA0';
 const VALID_BITRATE_MINS = new Set(['', '64', '128', '192', '256']);
 const VALID_CODECS = new Set(['', 'mp3', 'aac', 'ogg', 'flac', 'opus']);
+const YTM_SONGS_SEARCH_PARAMS = 'EgWKAQIIAWoMEAMQBBAJEAoQBRAV';
 
 function normalizeForMatch(str) {
   return String(str || '')
     .toLowerCase()
     .normalize('NFKD')
     .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-function isPlausibleMatch(expected, candidate) {
-  const exp = normalizeForMatch(expected);
-  const cand = normalizeForMatch(candidate);
-  if (!exp) return true;
-  if (!cand) return false;
-  if (exp === cand || cand.includes(exp) || exp.includes(cand)) return true;
+function stripTrackDecorations(str) {
+  return String(str || '')
+    .replace(/\s*\([^)]*\)\s*/g, ' ')
+    .replace(/\s*\[[^\]]*\]\s*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
-  const expTokens = exp.split(' ').filter((t) => t.length > 1);
-  if (!expTokens.length) return false;
-  const candSet = new Set(cand.split(' '));
-  const hits = expTokens.filter((t) => candSet.has(t)).length;
-  return hits / expTokens.length >= 0.6;
+function splitTrackArtists(str) {
+  return String(str || '')
+    .split(/\s*(?:,|&|\/|\band\b|\bfeat\.?\b|\bft\.?\b|\bwith\b|\bx\b)\s*/i)
+    .map(normalizeForMatch)
+    .filter((t) => t.length >= 2);
+}
+
+export function isStrictTrackMatch(expectedArtist, expectedTitle, matchedArtist, matchedTitle) {
+  const expArtist = normalizeForMatch(expectedArtist);
+  const expTitle = normalizeForMatch(expectedTitle);
+  const candArtist = normalizeForMatch(matchedArtist);
+  const candTitle = normalizeForMatch(matchedTitle);
+  if (!expArtist || !expTitle || !candArtist || !candTitle) return false;
+
+  const expTitleStripped = normalizeForMatch(stripTrackDecorations(expectedTitle));
+  const candTitleStripped = normalizeForMatch(stripTrackDecorations(matchedTitle));
+  const titleExact =
+    candTitle === expTitle ||
+    (expTitleStripped.length >= 2 && candTitleStripped === expTitleStripped);
+  if (!titleExact) return false;
+
+  if (candArtist === expArtist) return true;
+  const expArtists = splitTrackArtists(expectedArtist);
+  const candArtists = splitTrackArtists(matchedArtist);
+  if (!expArtists.length || !candArtists.length) return false;
+
+  return expArtists.some((ea) =>
+    candArtists.some((ca) => {
+      if (ea === ca) return true;
+      const shorter = ea.length <= ca.length ? ea : ca;
+      const longer = ea.length <= ca.length ? ca : ea;
+      if (shorter.length < 4) return false;
+      const shortWords = shorter.split(/\s+/).filter(Boolean);
+      const longWordSet = new Set(longer.split(/\s+/).filter(Boolean));
+      return shortWords.length > 0 && shortWords.every((w) => longWordSet.has(w));
+    }),
+  );
 }
 
 async function fetchJsonWithTimeout(url, timeoutMs) {
@@ -77,10 +111,6 @@ function truncateText(str, maxLen) {
   const chars = Array.from(s);
   if (chars.length <= maxLen) return s;
   return `${chars.slice(0, Math.max(1, maxLen - 1)).join('').trimEnd()}…`;
-}
-
-function escapeLuceneTerm(str) {
-  return String(str || '').replace(/[\\"]/g, '\\$&').trim();
 }
 
 function decodeBasicEntities(str) {
@@ -301,86 +331,123 @@ async function runJsonAi({ systemPrompt, userPrompt, provider = 'auto', maxToken
 }
 
 /**
- * 1. Lookup release metadata from MusicBrainz recording search (inc=releases).
+ * Extract song candidates ({ videoId, title, artist }) from a YouTube Music InnerTube search payload.
  */
-export async function lookupReleaseMetadata(artist, title, timeoutMs = 5000) {
-  const cleanArtist = String(artist || '').trim().slice(0, 140);
-  const cleanTitle = String(title || '').trim().slice(0, 140);
-  if (!cleanTitle) return { found: false };
+export function extractYoutubeMusicCandidates(data) {
+  const tabs = data?.contents?.tabbedSearchResultsRenderer?.tabs;
+  const sections = Array.isArray(tabs)
+    ? tabs[0]?.tabRenderer?.content?.sectionListRenderer?.contents || []
+    : [];
+  const candidates = [];
 
-  const queryParts = [`recording:"${escapeLuceneTerm(cleanTitle)}"`];
-  if (cleanArtist) queryParts.push(`artist:"${escapeLuceneTerm(cleanArtist)}"`);
+  for (const section of sections) {
+    const shelfItems = section?.musicShelfRenderer?.contents;
+    if (!Array.isArray(shelfItems)) continue;
 
-  const searchUrl = `https://musicbrainz.org/ws/2/recording/?query=${encodeURIComponent(queryParts.join(' AND '))}&inc=releases&fmt=json&limit=5`;
-  const data = await fetchJsonWithTimeout(searchUrl, timeoutMs);
-  const recordings = Array.isArray(data?.recordings) ? data.recordings : [];
+    for (const entry of shelfItems.slice(0, 6)) {
+      const item = entry?.musicResponsiveListItemRenderer;
+      if (!item) continue;
+      const videoId =
+        item?.playlistItemData?.videoId ||
+        item?.overlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer
+          ?.playNavigationEndpoint?.watchEndpoint?.videoId ||
+        '';
+      if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) continue;
 
-  for (const rec of recordings) {
-    const matchedArtist = (rec['artist-credit'] || [])
-      .map((c) => c?.name || c?.artist?.name || '')
-      .filter(Boolean)
-      .join(' ');
-    const matchedTitle = rec.title || '';
-
-    if (!isPlausibleMatch(cleanTitle, matchedTitle)) continue;
-    if (cleanArtist && !isPlausibleMatch(cleanArtist, matchedArtist)) continue;
-
-    const releases = Array.isArray(rec.releases) ? rec.releases : [];
-    if (!releases.length) continue;
-
-    // Prefer an official release with a date, earliest year first
-    const extractYear = (r) => {
-      const m = String(r?.date || '').match(/\b(19|20)\d{2}\b/);
-      return m ? Number(m[0]) : 9999;
-    };
-    const release = [...releases].sort((a, b) => {
-      const aOff = a?.status === 'Official' ? 0 : 1;
-      const bOff = b?.status === 'Official' ? 0 : 1;
-      if (aOff !== bOff) return aOff - bOff;
-      return extractYear(a) - extractYear(b);
-    })[0];
-
-    const dateMatch = String(release?.date || rec['first-release-date'] || '').match(/\b(19|20)\d{2}\b/);
-    const year = dateMatch ? dateMatch[0] : '';
-    const country = String(release?.country || '').trim().toUpperCase().slice(0, 8);
-    const releaseTitle = String(release?.title || '').trim().slice(0, 160);
-
-    let label = '';
-    let catalogNumber = '';
-    const inlineLabelInfo = Array.isArray(release?.['label-info']) ? release['label-info'][0] : null;
-    if (inlineLabelInfo) {
-      label = String(inlineLabelInfo.label?.name || '').trim().slice(0, 120);
-      catalogNumber = String(inlineLabelInfo['catalog-number'] || '').trim().slice(0, 60);
-    } else if (release?.id) {
-      // Best-effort secondary lookup for label & catalog number
-      const relDetail = await fetchJsonWithTimeout(
-        `https://musicbrainz.org/ws/2/release/${encodeURIComponent(release.id)}?inc=labels&fmt=json`,
-        Math.min(timeoutMs, 3000),
+      const cols = (item.flexColumns || []).map((fc) =>
+        (fc?.musicResponsiveListItemFlexColumnRenderer?.text?.runs || [])
+          .map((r) => r?.text || '')
+          .join('')
+          .trim(),
       );
-      const li = Array.isArray(relDetail?.['label-info']) ? relDetail['label-info'][0] : null;
-      if (li) {
-        label = String(li.label?.name || '').trim().slice(0, 120);
-        catalogNumber = String(li['catalog-number'] || '').trim().slice(0, 60);
+      const title = cols[0] || '';
+      const subParts = (cols[1] || '')
+        .split(/\s*•\s*/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      if (!title || !subParts.length) continue;
+      const firstLower = subParts[0].toLowerCase();
+      if (firstLower === 'podcast' || firstLower === 'episode' || firstLower === 'playlist' || firstLower === 'album') {
+        continue;
       }
+      const artist =
+        (firstLower === 'song' || firstLower === 'video') && subParts.length > 1
+          ? subParts[1]
+          : subParts[0];
+
+      if (!artist) continue;
+      candidates.push({ videoId, title, artist });
     }
-
-    const discogsQuery = [cleanArtist || matchedArtist, cleanTitle || matchedTitle]
-      .filter(Boolean)
-      .join(' ');
-    const discogsUrl = `https://www.discogs.com/search/?q=${encodeURIComponent(discogsQuery)}&type=release`;
-
-    return {
-      found: true,
-      label,
-      year,
-      catalogNumber,
-      country,
-      releaseTitle,
-      discogsUrl,
-    };
   }
 
-  return { found: false };
+  return candidates;
+}
+
+/**
+ * 1. Direct YouTube Music track link lookup via public InnerTube Songs search (zero API key).
+ * Only returns a direct watch URL when artist + title pass strict confidence verification.
+ */
+export async function lookupYoutubeMusicTrack(artist, title, timeoutMs = 4500) {
+  const cleanArtist = String(artist || '').trim().slice(0, 120);
+  const cleanTitle = String(title || '').trim().slice(0, 140);
+  if (!cleanArtist || !cleanTitle) {
+    return { ok: false, found: false, links: {}, error: 'Missing artist or title' };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch('https://music.youtube.com/youtubei/v1/search?prettyPrint=false', {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: 'https://music.youtube.com',
+        'User-Agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36',
+      },
+      body: JSON.stringify({
+        context: {
+          client: {
+            clientName: 'WEB_REMIX',
+            clientVersion: '1.20260101.01.00',
+            hl: 'en',
+            gl: 'US',
+          },
+        },
+        query: `${cleanArtist} ${cleanTitle}`,
+        params: YTM_SONGS_SEARCH_PARAMS,
+      }),
+    });
+
+    if (!res.ok) {
+      res.body?.cancel?.();
+      return { ok: true, found: false, links: {} };
+    }
+
+    const data = await res.json();
+    const candidates = extractYoutubeMusicCandidates(data);
+    const match = candidates.find((c) =>
+      isStrictTrackMatch(cleanArtist, cleanTitle, c.artist, c.title),
+    );
+    if (!match) {
+      return { ok: true, found: false, links: {} };
+    }
+
+    return {
+      ok: true,
+      found: true,
+      links: {
+        youtubeMusic: `https://music.youtube.com/watch?v=${match.videoId}`,
+      },
+      matchedArtist: match.artist,
+      matchedTitle: match.title,
+    };
+  } catch {
+    return { ok: true, found: false, links: {} };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const LINER_NOTES_SYSTEM =

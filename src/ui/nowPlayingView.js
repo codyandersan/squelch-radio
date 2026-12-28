@@ -5,6 +5,7 @@
 
 import { CONFIG } from '../config.js';
 import { ICONS } from './icons.js';
+import { sanitizeDeepLinkUrl } from '../api/artwork.js';
 import { getStationInitials, hasNonLatinScript, looksLikeUnhandledMetadata, toDisplayCase } from '../utils/textClean.js';
 
 function escapeHtml(str) {
@@ -184,6 +185,7 @@ export function renderNowPlayingPoster(state) {
               ? `<button
                   class="btn-listen-on"
                   data-action="open-listen-modal"
+                  data-source="now-playing"
                   data-query="${escapeHtml(toDisplayCase(`${nowPlaying.artist} ${nowPlaying.title}`.trim()))}"
                   data-label="${escapeHtml(toDisplayCase(nowPlaying.title))}"
                   aria-label="Open track in a music app"
@@ -273,12 +275,41 @@ export function renderNowPlayingPoster(state) {
   `;
 }
 
-export function renderListenModal(listenModal, releaseInfo = null) {
+export function buildListenLinks(listenModal) {
+  const displayQuery = toDisplayCase(listenModal?.query || '');
+  const q = encodeURIComponent(displayQuery);
+  const rawLinks = listenModal?.links && typeof listenModal.links === 'object' ? listenModal.links : {};
+
+  const spotifyDirect = sanitizeDeepLinkUrl(rawLinks.spotify, 'spotify');
+  const ytDirect = sanitizeDeepLinkUrl(rawLinks.youtubeMusic, 'youtubeMusic');
+  const appleDirect = sanitizeDeepLinkUrl(rawLinks.appleMusic, 'appleMusic');
+
+  return {
+    spotify: {
+      url: spotifyDirect || `https://open.spotify.com/search/${q}/tracks`,
+      direct: Boolean(spotifyDirect),
+    },
+    youtubeMusic: {
+      url: ytDirect || `https://music.youtube.com/search?q=${q}`,
+      direct: Boolean(ytDirect),
+    },
+    appleMusic: {
+      url: appleDirect || `https://music.apple.com/search?term=${q}`,
+      direct: Boolean(appleDirect),
+    },
+  };
+}
+
+export function renderListenModal(listenModal) {
   if (!listenModal) return '';
   const displayLabel = toDisplayCase(listenModal.label || listenModal.query);
-  const displayQuery = toDisplayCase(listenModal.query || '');
-  const q = encodeURIComponent(displayQuery);
-  const discogsUrl = releaseInfo?.discogsUrl || `https://www.discogs.com/search/?q=${q}&type=release`;
+  const links = buildListenLinks(listenModal);
+  const services = [
+    { name: 'Spotify', ...links.spotify },
+    { name: 'YouTube Music', ...links.youtubeMusic },
+    { name: 'Apple Music', ...links.appleMusic },
+  ];
+
   return `
     <div class="modal-backdrop" data-action="close-listen-modal" role="dialog" aria-modal="true" aria-labelledby="listen-modal-title">
       <div class="modal-card">
@@ -292,22 +323,15 @@ export function renderListenModal(listenModal, releaseInfo = null) {
           </button>
         </div>
         <div class="modal-service-list">
-          <a class="modal-service-btn" href="https://open.spotify.com/search/${q}" target="_blank" rel="noopener noreferrer" data-action="close-listen-modal">
-            <span>Spotify</span>
+          ${services
+            .map(
+              (svc) => `
+          <a class="modal-service-btn" href="${escapeHtml(svc.url)}" target="_blank" rel="noopener noreferrer" data-action="close-listen-modal">
+            <span>${escapeHtml(svc.name)}</span>
             ${ICONS.external}
-          </a>
-          <a class="modal-service-btn" href="https://music.youtube.com/search?q=${q}" target="_blank" rel="noopener noreferrer" data-action="close-listen-modal">
-            <span>YouTube Music</span>
-            ${ICONS.external}
-          </a>
-          <a class="modal-service-btn" href="https://music.apple.com/search?term=${q}" target="_blank" rel="noopener noreferrer" data-action="close-listen-modal">
-            <span>Apple Music</span>
-            ${ICONS.external}
-          </a>
-          <a class="modal-service-btn" href="${escapeHtml(discogsUrl)}" target="_blank" rel="noopener noreferrer" data-action="close-listen-modal">
-            <span>Discogs</span>
-            ${ICONS.external}
-          </a>
+          </a>`,
+            )
+            .join('')}
         </div>
       </div>
     </div>

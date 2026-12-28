@@ -8,7 +8,7 @@
  *   GET /api/stream?url=<httpStreamUrl>    (HTTPS audio proxy for http:// streams)
  *   GET /api/artwork?artist=...&title=...  (Deezer + MusicBrainz fallback, edge-cached 24h)
  *   GET /api/favicon?homepage=<url>        (apple-touch-icon / og:image lookup, edge-cached 24h)
- *   GET /api/release?artist=...&title=...  (MusicBrainz release metadata + Discogs link, edge-cached 7d)
+ *   GET /api/track-links?artist=...&title=... (YouTube Music direct track lookup, edge-cached 7d)
  *   GET /api/liner-notes?station=...&artist=...&title=...&tags=...&provider=... (edge-cached 7d)
  *   GET /api/vibe-match?q=...&provider=... (natural-language vibe filter matcher, edge-cached 24h)
  *   POST /api/listenbrainz/validate        (ListenBrainz token validation, no-store)
@@ -17,7 +17,7 @@
  *   GET /og/station/<uuid>                 (open 1200x630 live SVG OG card, edge-cached 60s)
  */
 
-import { buildCorsHeaders, isOriginAllowed, validateTargetUrl } from './security.js';
+import { buildCorsHeaders, fetchWithValidatedRedirects, isOriginAllowed, validateTargetUrl } from './security.js';
 import { fetchIcyMetadata } from './icy.js';
 import { lookupFallbackArtwork } from './artworkProxy.js';
 import { fetchStationIcon } from './faviconProxy.js';
@@ -27,7 +27,7 @@ import {
   UUID_RE,
   fetchStationByUuidForEdge,
   generateLinerNotes,
-  lookupReleaseMetadata,
+  lookupYoutubeMusicTrack,
   matchVibeQuery,
   parseEdgeBroadcastTitle,
   renderLiveBadgeSvg,
@@ -352,53 +352,28 @@ export default {
       const connectTimer = setTimeout(() => controller.abort(), 10000);
 
       try {
-        const MAX_REDIRECTS = 5;
-        let currentUrl = check.url;
-        let upstream = null;
-
-        for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-          upstream = await fetch(currentUrl.href, {
+        const hopRes = await fetchWithValidatedRedirects(
+          check.url.href,
+          {
             method: 'GET',
-            redirect: 'manual',
             signal: controller.signal,
             headers: {
               'User-Agent': 'SquelchRadio/1.0 (https://github.com/codyandersan)',
               Accept: 'audio/*, application/vnd.apple.mpegurl, application/x-mpegURL, */*',
             },
-          });
-
-          if ([301, 302, 303, 307, 308].includes(upstream.status)) {
-            upstream.body?.cancel();
-            if (hop === MAX_REDIRECTS) {
-              clearTimeout(connectTimer);
-              return jsonResponse({ error: 'Too many redirects' }, 502, corsHeaders);
-            }
-            const location = upstream.headers.get('Location');
-            if (!location) {
-              clearTimeout(connectTimer);
-              return jsonResponse({ error: 'Redirect missing Location header' }, 502, corsHeaders);
-            }
-            let nextUrl;
-            try {
-              nextUrl = new URL(location, currentUrl.href).href;
-            } catch {
-              clearTimeout(connectTimer);
-              return jsonResponse({ error: 'Invalid redirect URL' }, 502, corsHeaders);
-            }
-            const nextCheck = validateTargetUrl(nextUrl, { allowedSchemes: ['http:', 'https:'] });
-            if (!nextCheck.ok) {
-              clearTimeout(connectTimer);
-              return jsonResponse({ error: `Blocked redirect: ${nextCheck.error}` }, 400, corsHeaders);
-            }
-            currentUrl = nextCheck.url;
-            continue;
-          }
-
-          break;
-        }
+          },
+          { allowedSchemes: ['http:', 'https:'] },
+        );
         clearTimeout(connectTimer);
 
+        if (!hopRes.ok) {
+          return jsonResponse({ error: hopRes.error }, hopRes.status || 502, corsHeaders);
+        }
+
+        const upstream = hopRes.response;
+
         if (!upstream.ok || !upstream.body) {
+          upstream.body?.cancel?.();
           return jsonResponse(
             { error: `Stream returned HTTP ${upstream.status}` },
             502,
@@ -445,7 +420,7 @@ export default {
       const ttl = parseInt(env.ARTWORK_CACHE_TTL || '86400', 10);
       const timeoutMs = parseInt(env.API_TIMEOUT_MS || '5000', 10);
       const cacheKey = new Request(
-        `https://cache.signal-radio.internal/art?a=${encodeURIComponent(artist.toLowerCase())}&t=${encodeURIComponent(title.toLowerCase())}`,
+        `https://cache.signal-radio.internal/art?v=2&a=${encodeURIComponent(artist.toLowerCase())}&t=${encodeURIComponent(title.toLowerCase())}`,
       );
 
       const cached = await cache.match(cacheKey);
@@ -490,18 +465,18 @@ export default {
       return response;
     }
 
-    // 5. MusicBrainz release metadata + Discogs link (edge-cached 7 days)
-    if (url.pathname === '/api/release') {
-      const artist = (url.searchParams.get('artist') || '').trim().slice(0, 140);
+    // 5. Direct YouTube Music track link lookup (zero-key InnerTube Songs search, edge-cached 7d)
+    if (url.pathname === '/api/track-links') {
+      const artist = (url.searchParams.get('artist') || '').trim().slice(0, 120);
       const title = (url.searchParams.get('title') || '').trim().slice(0, 140);
-      if (!title) {
-        return jsonResponse({ error: 'Missing title parameter' }, 400, corsHeaders);
+      if (!artist || !title) {
+        return jsonResponse({ ok: false, found: false, error: 'Missing artist or title' }, 400, corsHeaders);
       }
 
-      const ttl = parseInt(env.RELEASE_CACHE_TTL || '604800', 10); // 7 days
+      const ttl = parseInt(env.ARTWORK_CACHE_TTL || '604800', 10);
       const timeoutMs = parseInt(env.API_TIMEOUT_MS || '5000', 10);
       const cacheKey = new Request(
-        `https://cache.signal-radio.internal/rel?a=${encodeURIComponent(artist.toLowerCase())}&t=${encodeURIComponent(title.toLowerCase())}`,
+        `https://cache.signal-radio.internal/tlinks?v=2&a=${encodeURIComponent(artist.toLowerCase())}&t=${encodeURIComponent(title.toLowerCase())}`,
       );
 
       const cached = await cache.match(cacheKey);
@@ -512,8 +487,8 @@ export default {
         return res;
       }
 
-      const result = await lookupReleaseMetadata(artist, title, timeoutMs);
-      const response = jsonResponse(result, 200, corsHeaders, result.found ? ttl : 3600);
+      const result = await lookupYoutubeMusicTrack(artist, title, timeoutMs);
+      const response = jsonResponse(result, 200, corsHeaders, result.found ? Math.max(ttl, 604800) : 3600);
       ctx.waitUntil(cache.put(cacheKey, response.clone()));
       return response;
     }

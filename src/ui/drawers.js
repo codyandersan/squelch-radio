@@ -121,7 +121,7 @@ export function renderHistoryView(state) {
   const { songHistory, stats } = state;
 
   const historyRows = songHistory
-    .map((item) => {
+    .map((item, idx) => {
       const query = `${item.artist} ${item.title}`.trim();
       const time = new Date(item.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       return `
@@ -136,6 +136,8 @@ export function renderHistoryView(state) {
           <button
             class="btn-outline btn-icon-only"
             data-action="open-listen-modal"
+            data-source="history"
+            data-history-index="${idx}"
             data-query="${escapeHtml(toDisplayCase(query))}"
             data-label="${escapeHtml(toDisplayCase(item.title))}"
             aria-label="Listen on"
@@ -245,26 +247,28 @@ export function renderSettingsView(state) {
 
         <details class="tools-diag-drawer" ${state.toolsDiagOpen ? 'open' : ''}>
           <summary class="drawer-summary drawer-summary--card"><span>Diagnostics &amp; cache</span><span class="drawer-summary-meta">${escapeHtml(diagSummary)}</span></summary>
-          <div class="api-status-list">
-            <div class="api-status-row">
-              <div>
-                <strong>Cloudflare Workers AI</strong>
-                <span class="api-model-name">${escapeHtml(aiStatus?.cloudflare?.model || '@cf/ibm-granite/granite-4.0-h-micro')}</span>
+          <div class="tools-diag-body">
+            <div class="api-status-list">
+              <div class="api-status-row">
+                <div>
+                  <strong>Cloudflare Workers AI</strong>
+                  <span class="api-model-name">${escapeHtml(aiStatus?.cloudflare?.model || '@cf/ibm-granite/granite-4.0-h-micro')}</span>
+                </div>
+                <span class="status-pill ${cfReady ? 'is-ok' : ''}">${escapeHtml(cfLabel)}</span>
               </div>
-              <span class="status-pill ${cfReady ? 'is-ok' : ''}">${escapeHtml(cfLabel)}</span>
-            </div>
-            <div class="api-status-row">
-              <div>
-                <strong>Gemini Flash-Lite</strong>
-                <span class="api-model-name">${escapeHtml(aiStatus?.gemini?.model || 'gemini-flash-lite-latest')}</span>
+              <div class="api-status-row">
+                <div>
+                  <strong>Gemini Flash-Lite</strong>
+                  <span class="api-model-name">${escapeHtml(aiStatus?.gemini?.model || 'gemini-flash-lite-latest')}</span>
+                </div>
+                <span class="status-pill ${geminiReady ? 'is-ok' : ''}">${escapeHtml(geminiLabel)}</span>
               </div>
-              <span class="status-pill ${geminiReady ? 'is-ok' : ''}">${escapeHtml(geminiLabel)}</span>
             </div>
-          </div>
 
-          <div class="settings-row">
-            <button class="btn-outline" data-action="refresh-ai-status">Check APIs</button>
-            <button class="btn-outline" data-action="clear-ai-cache" ${cacheCount === 0 ? 'disabled' : ''}>Clear cache (${cacheCount})</button>
+            <div class="settings-row">
+              <button class="btn-outline" data-action="refresh-ai-status">Check APIs</button>
+              <button class="btn-outline" data-action="clear-ai-cache" ${cacheCount === 0 ? 'disabled' : ''}>Clear cache (${cacheCount})</button>
+            </div>
           </div>
         </details>
       </div>

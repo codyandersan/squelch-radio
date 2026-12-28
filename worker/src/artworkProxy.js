@@ -15,6 +15,71 @@ function normalizeForMatch(str) {
     .trim();
 }
 
+function stripDecorations(str) {
+  return String(str || '')
+    .replace(/\s*\([^)]*\)\s*/g, ' ')
+    .replace(/\s*\[[^\]]*\]\s*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function escapeLuceneTerm(str) {
+  return String(str || '').replace(/[\\"]/g, '\\$&').trim();
+}
+
+function isStrictTrackMatch(expectedArtist, expectedTitle, matchedArtist, matchedTitle) {
+  const expArtist = normalizeForMatch(expectedArtist);
+  const expTitle = normalizeForMatch(expectedTitle);
+  const candArtist = normalizeForMatch(matchedArtist);
+  const candTitle = normalizeForMatch(matchedTitle);
+  if (!expArtist || !expTitle || !candArtist || !candTitle) return false;
+
+  const expTitleStripped = normalizeForMatch(stripDecorations(expectedTitle));
+  const candTitleStripped = normalizeForMatch(stripDecorations(matchedTitle));
+  const titleExact =
+    candTitle === expTitle ||
+    (expTitleStripped.length >= 2 && candTitleStripped === expTitleStripped);
+  if (!titleExact) return false;
+
+  if (candArtist === expArtist) return true;
+  const splitTokens = (s) =>
+    String(s || '')
+      .split(/\s*(?:,|&|\/|\band\b|\bfeat\.?\b|\bft\.?\b|\bwith\b|\bx\b)\s*/i)
+      .map(normalizeForMatch)
+      .filter((t) => t.length >= 2);
+  const expArtists = splitTokens(expectedArtist);
+  const candArtists = splitTokens(matchedArtist);
+  if (!expArtists.length || !candArtists.length) return false;
+
+  return expArtists.some((ea) =>
+    candArtists.some((ca) => {
+      if (ea === ca) return true;
+      const shorter = ea.length <= ca.length ? ea : ca;
+      const longer = ea.length <= ca.length ? ca : ea;
+      if (shorter.length < 4) return false;
+      const shortWords = shorter.split(' ').filter(Boolean);
+      const longWordSet = new Set(longer.split(' ').filter(Boolean));
+      return shortWords.length > 0 && shortWords.every((w) => longWordSet.has(w));
+    }),
+  );
+}
+
+function sanitizeDeezerTrackUrl(rawUrl, trackId) {
+  const fallback = trackId && /^\d+$/.test(String(trackId)) ? `https://www.deezer.com/track/${trackId}` : '';
+  const raw = String(rawUrl || '').trim();
+  if (!raw) return fallback;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return fallback;
+    const host = parsed.hostname.toLowerCase();
+    if (host !== 'www.deezer.com' && host !== 'deezer.com') return fallback;
+    if (!/^\/(?:[a-z]{2}\/)?track\/\d+(?:\/|$)/i.test(parsed.pathname)) return fallback;
+    return `https://www.deezer.com${parsed.pathname}`;
+  } catch {
+    return fallback;
+  }
+}
+
 function isPlausibleMatch(expected, candidate) {
   const exp = normalizeForMatch(expected);
   const cand = normalizeForMatch(candidate);
@@ -66,12 +131,17 @@ async function lookupDeezer(artist, title, timeoutMs) {
       null;
 
     if (!cover) continue;
+    const highConfidence = isStrictTrackMatch(artist, title, matchedArtist, matchedTitle);
+    const trackViewUrl = highConfidence ? sanitizeDeezerTrackUrl(track.link, track.id) : '';
     return {
       source: 'deezer',
       artworkUrl: cover,
       matchedArtist: matchedArtist || artist,
       matchedTitle: matchedTitle || title,
       album: track.album?.title || '',
+      durationMs: Number(track.duration) > 0 ? Number(track.duration) * 1000 : 0,
+      trackId: track.id ? String(track.id) : '',
+      ...(trackViewUrl ? { trackViewUrl, deepLinks: { deezer: trackViewUrl } } : {}),
     };
   }
   return null;
@@ -79,8 +149,8 @@ async function lookupDeezer(artist, title, timeoutMs) {
 
 async function lookupMusicBrainz(artist, title, timeoutMs) {
   const parts = [];
-  if (title) parts.push(`recording:"${title}"`);
-  if (artist) parts.push(`artist:"${artist}"`);
+  if (title) parts.push(`recording:"${escapeLuceneTerm(title)}"`);
+  if (artist) parts.push(`artist:"${escapeLuceneTerm(artist)}"`);
   if (!parts.length) return null;
 
   const url = `https://musicbrainz.org/ws/2/recording/?query=${encodeURIComponent(parts.join(' AND '))}&fmt=json&limit=3`;
@@ -116,6 +186,9 @@ async function lookupMusicBrainz(artist, title, timeoutMs) {
           matchedArtist: rec['artist-credit']?.[0]?.name || artist,
           matchedTitle: rec.title || title,
           album: rec.releases?.[0]?.title || '',
+          durationMs: Number(rec.length) > 0 ? Number(rec.length) : 0,
+          recordingId: rec.id || '',
+          releaseId,
         };
       }
     } catch {
