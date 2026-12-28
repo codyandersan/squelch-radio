@@ -38,7 +38,7 @@ export function buildCorsHeaders(origin, env) {
     headers.set('Access-Control-Allow-Origin', origin);
     headers.set('Vary', 'Origin');
   }
-  headers.set('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
+  headers.set('Access-Control-Allow-Methods', 'GET, HEAD, POST, OPTIONS');
   headers.set('Access-Control-Allow-Headers', 'Range, Content-Type');
   headers.set('Access-Control-Expose-Headers', 'Content-Type, Content-Length, Accept-Ranges, Content-Range');
   headers.set('Access-Control-Max-Age', '86400');

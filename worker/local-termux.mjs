@@ -86,7 +86,18 @@ const PORT = Number(process.env.WORKER_PORT || 8787);
 const server = http.createServer(async (req, res) => {
   try {
     const url = `http://127.0.0.1:${PORT}${req.url}`;
-    const webReq = new Request(url, { method: req.method, headers: req.headers });
+    const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
+    let bodyBuf = undefined;
+    if (hasBody) {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      bodyBuf = Buffer.concat(chunks);
+    }
+    const webReq = new Request(url, {
+      method: req.method,
+      headers: req.headers,
+      body: hasBody && bodyBuf.length > 0 ? bodyBuf : undefined,
+    });
     const webRes = await worker.fetch(webReq, env, {
       waitUntil(p) {
         Promise.resolve(p).catch(() => {});

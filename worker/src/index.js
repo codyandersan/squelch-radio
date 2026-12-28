@@ -11,6 +11,8 @@
  *   GET /api/release?artist=...&title=...  (MusicBrainz release metadata + Discogs link, edge-cached 7d)
  *   GET /api/liner-notes?station=...&artist=...&title=...&tags=...&provider=... (edge-cached 7d)
  *   GET /api/vibe-match?q=...&provider=... (natural-language vibe filter matcher, edge-cached 24h)
+ *   POST /api/listenbrainz/validate        (ListenBrainz token validation, no-store)
+ *   POST /api/listenbrainz/submit          (ListenBrainz submit-listens proxy, no-store)
  *   GET /api/badge/<uuid>.svg              (open live SVG pill badge, edge-cached 30s)
  *   GET /og/station/<uuid>                 (open 1200x630 live SVG OG card, edge-cached 60s)
  */
@@ -20,6 +22,7 @@ import { fetchIcyMetadata } from './icy.js';
 import { lookupFallbackArtwork } from './artworkProxy.js';
 import { fetchStationIcon } from './faviconProxy.js';
 import { classifyWithAi, getAiStatus } from './aiClassify.js';
+import { submitListenBrainzListens, validateListenBrainzToken } from './listenbrainz.js';
 import {
   UUID_RE,
   fetchStationByUuidForEdge,
@@ -68,6 +71,20 @@ function jsonResponse(payload, status, corsHeaders, cacheSeconds = 0) {
   return new Response(JSON.stringify(payload), { status, headers });
 }
 
+const LISTENBRAINZ_POST_ROUTES = new Set([
+  '/api/listenbrainz/validate',
+  '/api/listenbrainz/submit',
+]);
+
+async function readJsonBody(request) {
+  try {
+    const body = await request.json();
+    return body && typeof body === 'object' && !Array.isArray(body) ? body : null;
+  } catch {
+    return null;
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -79,13 +96,24 @@ export default {
       return new Response(null, { status: 204, headers: corsHeaders });
     }
 
-    if (request.method !== 'GET' && request.method !== 'HEAD') {
+    if (request.method === 'POST') {
+      if (!LISTENBRAINZ_POST_ROUTES.has(url.pathname)) {
+        return jsonResponse({ error: 'Method not allowed' }, 405, corsHeaders);
+      }
+    } else if (request.method !== 'GET' && request.method !== 'HEAD') {
       return jsonResponse({ error: 'Method not allowed' }, 405, corsHeaders);
     }
 
     // Health check is open so deployment verification works via curl/browser
     if (url.pathname === '/api/health') {
-      return jsonResponse({ ok: true, service: 'squelch-radio-worker' }, 200, corsHeaders);
+      return jsonResponse(
+        {
+          ok: true,
+          service: 'squelch-radio-worker',
+        },
+        200,
+        corsHeaders,
+      );
     }
 
     const cache = caches.default;
@@ -553,6 +581,40 @@ export default {
         ctx.waitUntil(cache.put(cacheKey, response.clone()));
       }
       return response;
+    }
+
+    // 8. ListenBrainz integration (zero-secret, gated by isOriginAllowed above)
+    if (url.pathname === '/api/listenbrainz/validate') {
+      if (request.method !== 'POST') {
+        return jsonResponse({ error: 'Method not allowed' }, 405, corsHeaders);
+      }
+      const body = await readJsonBody(request);
+      if (!body || typeof body.token !== 'string' || !body.token.trim()) {
+        return jsonResponse({ ok: false, valid: false, status: 400, error: 'Missing token' }, 400, corsHeaders);
+      }
+      const timeoutMs = parseInt(env.API_TIMEOUT_MS || '6000', 10);
+      const result = await validateListenBrainzToken(body.token, Math.max(timeoutMs, 6000));
+      return jsonResponse(result, result.ok ? 200 : result.status || 400, corsHeaders);
+    }
+
+    if (url.pathname === '/api/listenbrainz/submit') {
+      if (request.method !== 'POST') {
+        return jsonResponse({ error: 'Method not allowed' }, 405, corsHeaders);
+      }
+      const body = await readJsonBody(request);
+      if (!body) {
+        return jsonResponse({ ok: false, invalidToken: false, status: 400, error: 'Invalid JSON body' }, 400, corsHeaders);
+      }
+      const timeoutMs = parseInt(env.API_TIMEOUT_MS || '8000', 10);
+      const result = await submitListenBrainzListens(
+        {
+          token: body.token,
+          listenType: body.listenType,
+          payload: body.payload,
+        },
+        Math.max(timeoutMs, 8000),
+      );
+      return jsonResponse(result, result.ok ? 200 : result.status || 400, corsHeaders);
     }
 
     return jsonResponse({ error: 'Not found' }, 404, corsHeaders);

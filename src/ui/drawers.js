@@ -84,20 +84,26 @@ export function renderLibraryView(state) {
         }
       </div>
 
-      <div class="library-io-strip" role="group" aria-label="Import and export saved stations">
-        <button class="btn-outline" data-action="export-favs" title="Export saved stations as JSON" aria-label="Export saved stations as JSON">${ICONS.download}<span>JSON</span></button>
-        <button class="btn-outline" data-action="export-m3u" title="Download M3U playlist for VLC or mpv" aria-label="Download M3U playlist">${ICONS.download}<span>M3U</span></button>
-        <label class="btn-outline file-upload-btn" title="Import stations from JSON, M3U, or PLS" aria-label="Import playlist file">
-          ${ICONS.upload}<span>Import</span>
-          <input type="file" accept="application/json,.json,.m3u,.m3u8,.pls" data-action="import-favs" hidden />
-        </label>
-      </div>
-
-      <form class="custom-stream-form" data-action="add-custom-stream">
-        <input type="url" name="streamUrl" class="custom-stream-input" placeholder="Paste stream URL (.mp3, .aac, .m3u8)..." required />
-        <input type="text" name="streamName" class="custom-stream-input custom-stream-input--name" placeholder="Name (optional)" />
-        <button type="submit" class="btn-solid">Add</button>
-      </form>
+      <details class="library-tools-drawer" ${state.libraryToolsOpen ? 'open' : ''}>
+        <summary class="drawer-summary">
+          <span>Import, export &amp; custom URL</span>
+        </summary>
+        <div class="library-tools-body">
+          <form class="custom-stream-form" data-action="add-custom-stream">
+            <input type="url" name="streamUrl" class="custom-stream-input" placeholder="Paste stream URL (.mp3, .aac, .m3u8)..." required />
+            <input type="text" name="streamName" class="custom-stream-input custom-stream-input--name" placeholder="Name (optional)" />
+            <button type="submit" class="btn-solid">Add</button>
+          </form>
+          <div class="library-io-strip" role="group" aria-label="Import and export saved stations">
+            <button class="btn-outline" data-action="export-favs" title="Export saved stations as JSON" aria-label="Export saved stations as JSON">${ICONS.download}<span>JSON</span></button>
+            <button class="btn-outline" data-action="export-m3u" title="Download M3U playlist for VLC or mpv" aria-label="Download M3U playlist">${ICONS.download}<span>M3U</span></button>
+            <label class="btn-outline file-upload-btn" title="Import stations from JSON, M3U, or PLS" aria-label="Import playlist file">
+              ${ICONS.upload}<span>Import</span>
+              <input type="file" accept="application/json,.json,.m3u,.m3u8,.pls" data-action="import-favs" hidden />
+            </label>
+          </div>
+        </div>
+      </details>
 
       ${renderMiniStationList(favourites, activeUuid, dataSaver, 'No saved stations yet. Tap the heart on any station.', { editing: isEditing })}
 
@@ -216,6 +222,12 @@ export function renderSettingsView(state) {
         ? 'Ready'
         : 'No API key';
 
+  const diagSummary = !statusChecked ? 'Checking...' : !aiStatus.reachable ? 'Offline' : (cfReady || geminiReady) ? `Ready (${cacheCount} cached)` : `${cacheCount} cached`;
+
+  const lb = state.listenbrainz || {};
+  const queueLen = state.listenbrainzQueueCount || 0;
+  const scrobbleOn = Boolean(lb.enabled ?? true);
+
   return `
     <div class="subview-panel">
       <div class="subview-header">
@@ -231,27 +243,59 @@ export function renderSettingsView(state) {
           <button class="chip-btn ${aiProvider === 'gemini' ? 'is-active' : ''}" data-action="set-ai-provider" data-provider="gemini" ${!aiEnabled ? 'disabled' : ''}>Gemini</button>
         </div>
 
-        <div class="api-status-list">
-          <div class="api-status-row">
-            <div>
-              <strong>Cloudflare Workers AI</strong>
-              <span class="api-model-name">${escapeHtml(aiStatus?.cloudflare?.model || '@cf/ibm-granite/granite-4.0-h-micro')}</span>
+        <details class="tools-diag-drawer" ${state.toolsDiagOpen ? 'open' : ''}>
+          <summary class="drawer-summary drawer-summary--card"><span>Diagnostics &amp; cache</span><span class="drawer-summary-meta">${escapeHtml(diagSummary)}</span></summary>
+          <div class="api-status-list">
+            <div class="api-status-row">
+              <div>
+                <strong>Cloudflare Workers AI</strong>
+                <span class="api-model-name">${escapeHtml(aiStatus?.cloudflare?.model || '@cf/ibm-granite/granite-4.0-h-micro')}</span>
+              </div>
+              <span class="status-pill ${cfReady ? 'is-ok' : ''}">${escapeHtml(cfLabel)}</span>
             </div>
-            <span class="status-pill ${cfReady ? 'is-ok' : ''}">${escapeHtml(cfLabel)}</span>
-          </div>
-          <div class="api-status-row">
-            <div>
-              <strong>Gemini Flash-Lite</strong>
-              <span class="api-model-name">${escapeHtml(aiStatus?.gemini?.model || 'gemini-flash-lite-latest')}</span>
+            <div class="api-status-row">
+              <div>
+                <strong>Gemini Flash-Lite</strong>
+                <span class="api-model-name">${escapeHtml(aiStatus?.gemini?.model || 'gemini-flash-lite-latest')}</span>
+              </div>
+              <span class="status-pill ${geminiReady ? 'is-ok' : ''}">${escapeHtml(geminiLabel)}</span>
             </div>
-            <span class="status-pill ${geminiReady ? 'is-ok' : ''}">${escapeHtml(geminiLabel)}</span>
           </div>
-        </div>
 
-        <div class="settings-row">
-          <button class="btn-outline" data-action="refresh-ai-status">Check APIs</button>
-          <button class="btn-outline" data-action="clear-ai-cache" ${cacheCount === 0 ? 'disabled' : ''}>Clear cache (${cacheCount})</button>
-        </div>
+          <div class="settings-row">
+            <button class="btn-outline" data-action="refresh-ai-status">Check APIs</button>
+            <button class="btn-outline" data-action="clear-ai-cache" ${cacheCount === 0 ? 'disabled' : ''}>Clear cache (${cacheCount})</button>
+          </div>
+        </details>
+      </div>
+
+      <div class="subview-header subview-header--spaced">
+        <h2>ListenBrainz</h2>
+        <span class="status-pill ${lb.token ? 'is-ok' : ''}">${lb.token ? `${escapeHtml(String(lb.scrobbleCount || 0))} scrobbled` : 'Not connected'}</span>
+      </div>
+      <div class="settings-card">
+        ${
+          !lb.token
+            ? `
+          <p class="fineprint-note">Free MusicBrainz scrobbling. Get your token from <a href="https://listenbrainz.org/settings/" target="_blank" rel="noopener noreferrer">listenbrainz.org/settings</a>.</p>
+          <form class="custom-stream-form" data-action="listenbrainz-connect">
+            <input type="password" name="lbToken" class="custom-stream-input" placeholder="Paste ListenBrainz user token..." autocomplete="off" required />
+            <button type="submit" class="btn-solid">Connect</button>
+          </form>
+        `
+            : `
+          <div class="settings-toggle-row">
+            <div>
+              <strong>Scrobble to @${escapeHtml(lb.username || 'user')}</strong>
+              <p class="fineprint-note">${lb.lastScrobbled ? `Last: ${escapeHtml(lb.lastScrobbled)}` : 'Verified songs played ≥30s.'}${queueLen ? ` (${escapeHtml(String(queueLen))} queued)` : ''}</p>
+            </div>
+            <button type="button" class="btn-outline ${scrobbleOn ? 'is-active' : ''}" data-action="toggle-listenbrainz-scrobble" aria-pressed="${scrobbleOn ? 'true' : 'false'}">${scrobbleOn ? 'On' : 'Off'}</button>
+          </div>
+          <div class="settings-row">
+            <button type="button" class="btn-outline" data-action="listenbrainz-disconnect">Disconnect</button>
+          </div>
+        `
+        }
       </div>
 
       <div class="subview-header subview-header--spaced">
@@ -260,39 +304,38 @@ export function renderSettingsView(state) {
           <button type="button" class="btn-help-q" data-action="open-squelch-help" aria-label="What does True Squelch do?">?</button>
         </div>
       </div>
-      <div class="preset-strip">
-        ${['off', 'mute', 'hop']
-          .map(
-            (mode) =>
-              `<button class="chip-btn ${state.squelchMode === mode ? 'is-active' : ''}" data-action="set-squelch-mode" data-mode="${mode}">${mode.charAt(0).toUpperCase() + mode.slice(1)}</button>`,
-          )
-          .join('')}
+      <div class="settings-card">
+        <div class="preset-strip preset-strip--inline">
+          ${['off', 'mute', 'hop']
+            .map(
+              (mode) =>
+                `<button class="chip-btn ${state.squelchMode === mode ? 'is-active' : ''}" data-action="set-squelch-mode" data-mode="${mode}">${mode.charAt(0).toUpperCase() + mode.slice(1)}</button>`,
+            )
+            .join('')}
+        </div>
       </div>
 
       <div class="subview-header subview-header--spaced">
         <h2>Sleep timer</h2>
         ${sleepActive ? `<button class="btn-outline" data-action="set-sleep" data-mins="0">Cancel</button>` : ''}
       </div>
-      <div class="preset-strip">
-        ${[15, 30, 45, 60]
-          .map(
-            (m) =>
-              `<button class="chip-btn ${sleepActive && player.sleepMinutes === m ? 'is-active' : ''}" data-action="set-sleep" data-mins="${m}">${m} min</button>`,
-          )
-          .join('')}
+      <div class="settings-card">
+        <div class="preset-strip preset-strip--inline">
+          ${[15, 30, 45, 60]
+            .map(
+              (m) =>
+                `<button class="chip-btn ${sleepActive && player.sleepMinutes === m ? 'is-active' : ''}" data-action="set-sleep" data-mins="${m}">${m} min</button>`,
+            )
+            .join('')}
+        </div>
       </div>
 
       <div class="subview-header subview-header--spaced">
         <h2>Data saver</h2>
+        <button class="btn-outline ${dataSaver ? 'is-active' : ''}" data-action="toggle-data-saver" aria-pressed="${dataSaver ? 'true' : 'false'}">${dataSaver ? 'On' : 'Off'}</button>
       </div>
       <div class="settings-card">
-        <div class="settings-toggle-row">
-          <div>
-            <strong>Data saver</strong>
-            <p class="fineprint-note">Prefers ≤96 kbps streams, skips cover art &amp; AI lookups, uses monogram tiles.</p>
-          </div>
-          <button class="btn-outline ${dataSaver ? 'is-active' : ''}" data-action="toggle-data-saver" aria-pressed="${dataSaver ? 'true' : 'false'}">${dataSaver ? 'On' : 'Off'}</button>
-        </div>
+        <p class="fineprint-note">Prefers ≤96 kbps streams, skips cover art &amp; AI lookups, uses monogram tiles.</p>
       </div>
 
       <div class="subview-header subview-header--spaced">

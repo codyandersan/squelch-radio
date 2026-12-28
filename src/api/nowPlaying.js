@@ -258,6 +258,8 @@ export function createNowPlayingController({
       reason: final.reason,
       artist: final.artist || (final.kind === 'song' ? art.matchedArtist || '' : ''),
       title: final.title || (final.kind === 'song' ? art.matchedTitle || '' : ''),
+      album: art.album || '',
+      durationSec: art.durationMs ? Math.round(art.durationMs / 1000) : 0,
       raw: rawTitle,
       artworkUrl: final.kind === 'song' ? art.artworkUrl || null : null,
       artworkSource: art.source || null,
@@ -342,6 +344,12 @@ export function createNowPlayingController({
         reason: `ai:${aiRes.provider}`,
         artist: nextArtist,
         title: nextTitle,
+        album: forcedGarbage ? '' : aiArt.album || meta.album || '',
+        durationSec: forcedGarbage
+          ? 0
+          : aiArt.durationMs
+            ? Math.round(aiArt.durationMs / 1000)
+            : meta.durationSec || 0,
         isRepeat: forcedGarbage ? false : aiRes.isRepeat || meta.isRepeat,
         artworkUrl: nextArtworkUrl,
         artworkSource: forcedGarbage ? null : aiArt.source || meta.artworkSource,

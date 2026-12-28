@@ -31,6 +31,13 @@ export function renderBrowseView(state) {
   } = state;
 
   const activeUuid = player.station?.stationuuid || '';
+  const activeFilterCount = [
+    filters.countrycode,
+    filters.language,
+    filters.tag,
+    filters.codec,
+    filters.bitrateMin,
+  ].filter(Boolean).length;
 
   const countryOptions = (facets.countries || [])
     .map(
@@ -184,25 +191,32 @@ export function renderBrowseView(state) {
         <button id="search-submit-btn" type="submit" class="btn-solid">${vibeMode ? (vibeLoading ? '...' : 'Match') : 'Go'}</button>
       </form>
 
-      <div class="preset-strip" role="group" aria-label="Quick browse presets">
-        <button class="chip-btn ${filters.preset === 'trending' ? 'is-active' : ''}" data-action="set-preset" data-preset="trending">Trending</button>
-        <button class="chip-btn ${filters.preset === 'topvote' ? 'is-active' : ''}" data-action="set-preset" data-preset="topvote">Top voted</button>
-        <button class="chip-btn ${filters.preset === 'popular' ? 'is-active' : ''}" data-action="set-preset" data-preset="popular">Popular</button>
-        <button class="chip-btn ${filters.preset === 'near' ? 'is-active' : ''}" data-action="set-preset" data-preset="near">${ICONS.pin} Near me</button>
-        <button id="vibe-toggle-btn" class="chip-btn ${vibeMode ? 'is-active' : ''}" data-action="toggle-vibe-mode" aria-pressed="${vibeMode ? 'true' : 'false'}">Vibe</button>
-        <button
-          class="chip-btn chip-btn--right ${browseMode === 'dial' ? 'is-active' : ''}"
-          data-action="toggle-browse-mode"
-          aria-pressed="${browseMode === 'dial' ? 'true' : 'false'}"
-        >
-          ${browseMode === 'dial' ? ICONS.list : ICONS.dial}
-          <span>${browseMode === 'dial' ? 'List' : 'Dial'}</span>
-        </button>
+      <div class="preset-bar">
+        <div class="preset-rail" role="group" aria-label="Quick browse presets">
+          <button class="chip-btn ${filters.preset === 'trending' ? 'is-active' : ''}" data-action="set-preset" data-preset="trending">Trending</button>
+          <button class="chip-btn ${filters.preset === 'topvote' ? 'is-active' : ''}" data-action="set-preset" data-preset="topvote">Top voted</button>
+          <button class="chip-btn ${filters.preset === 'popular' ? 'is-active' : ''}" data-action="set-preset" data-preset="popular">Popular</button>
+          <button class="chip-btn ${filters.preset === 'near' ? 'is-active' : ''}" data-action="set-preset" data-preset="near">${ICONS.pin} Near me</button>
+          <button id="vibe-toggle-btn" class="chip-btn ${vibeMode ? 'is-active' : ''}" data-action="toggle-vibe-mode" aria-pressed="${vibeMode ? 'true' : 'false'}">Vibe</button>
+        </div>
+        <div class="preset-mode-slot">
+          <button
+            class="chip-btn ${browseMode === 'dial' ? 'is-active' : ''}"
+            data-action="toggle-browse-mode"
+            aria-pressed="${browseMode === 'dial' ? 'true' : 'false'}"
+          >
+            ${browseMode === 'dial' ? ICONS.list : ICONS.dial}
+            <span>${browseMode === 'dial' ? 'List' : 'Dial'}</span>
+          </button>
+        </div>
       </div>
       <div id="vibe-note-banner" class="vibe-note-banner" ${vibeNote ? '' : 'hidden'}>${escapeHtml(vibeNote)}</div>
 
       <details class="filter-drawer" ${filters.open ? 'open' : ''}>
-        <summary class="filter-summary">Filters</summary>
+        <summary class="filter-summary">
+          <span>Filters</span>
+          ${activeFilterCount > 0 ? `<span class="filter-count-pill">${activeFilterCount}</span>` : ''}
+        </summary>
         <div class="filter-grid">
           <label class="filter-field">
             <span>Country</span>
@@ -243,7 +257,7 @@ export function renderBrowseView(state) {
             </select>
           </label>
           <div class="filter-actions">
-            <button type="button" class="btn-outline" data-action="clear-filters">Reset filters</button>
+            <button type="button" class="btn-outline" data-action="clear-filters" ${activeFilterCount === 0 && !filters.name ? 'disabled' : ''}>Reset filters</button>
           </div>
         </div>
       </details>

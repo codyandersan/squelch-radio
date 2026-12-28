@@ -5,7 +5,7 @@
 import './styles/main.css';
 import { CONFIG } from './config.js';
 import { readStorage, writeStorage } from './utils/storage.js';
-import { formatDisplayStationName } from './utils/textClean.js';
+import { formatDisplayStationName, looksLikeUnhandledMetadata } from './utils/textClean.js';
 import {
   searchStations,
   getStationByUuid,
@@ -14,6 +14,7 @@ import {
   getDirectoryFacets,
 } from './api/radioBrowser.js';
 import { createNowPlayingController } from './api/nowPlaying.js';
+import { createScrobbleController } from './api/scrobbler.js';
 import { resolveStationThumbnail } from './api/artwork.js';
 import { fetchAiStatus, clearAiCache } from './api/aiClassifier.js';
 import {
@@ -105,6 +106,16 @@ const state = {
   squelchHelpOpen: false,
   overrideModalOpen: false,
   editingSaved: false,
+  libraryToolsOpen: false,
+  toolsDiagOpen: false,
+  listenbrainz: readStorage('signal_listenbrainz_v1', {
+    token: '',
+    username: '',
+    enabled: true,
+    scrobbleCount: 0,
+    lastScrobbled: '',
+  }),
+  listenbrainzQueueCount: 0,
 
   stations: readStorage('signal_last_stations_v1', []),
   loadingStations: true,
@@ -256,6 +267,34 @@ function updateStationTrackInPlace(uuid, label) {
     }
   }
 }
+
+const scrobbler = createScrobbleController({
+  getWorkerUrl: () => state.workerUrl,
+  getAuth: () => state.listenbrainz,
+  onSessionInvalid: () => {
+    state.listenbrainz = {
+      token: '',
+      username: '',
+      enabled: false,
+      scrobbleCount: state.listenbrainz?.scrobbleCount || 0,
+      lastScrobbled: '',
+    };
+    writeStorage('signal_listenbrainz_v1', state.listenbrainz);
+    showToast('ListenBrainz token rejected — reconnect in Tools.');
+    if (!document.hidden && state.activeTab === 'settings') render();
+  },
+  onScrobbled: (track, count = 1) => {
+    state.listenbrainz = {
+      ...state.listenbrainz,
+      scrobbleCount: (state.listenbrainz?.scrobbleCount || 0) + count,
+      lastScrobbled: track ? `${track.artist} — ${track.title}` : state.listenbrainz?.lastScrobbled || '',
+    };
+    state.listenbrainzQueueCount = scrobbler.getQueueLength();
+    writeStorage('signal_listenbrainz_v1', state.listenbrainz);
+    if (!document.hidden && state.activeTab === 'settings') render();
+  },
+});
+state.listenbrainzQueueCount = scrobbler.getQueueLength();
 
 const livePreviewProber = createLivePreviewProber({
   getWorkerUrl: () => state.workerUrl,
@@ -410,6 +449,9 @@ const nowPlayingCtrl = createNowPlayingController({
       });
     }
 
+    scrobbler.onMetadata(meta, state.player.status);
+    state.listenbrainzQueueCount = scrobbler.getQueueLength();
+
     if (!document.hidden) render();
   },
 });
@@ -427,6 +469,9 @@ const player = createAudioPlayer({
     } else if (pState.status === 'paused' || pState.status === 'idle' || pState.status === 'dead-air') {
       nowPlayingCtrl.stop();
     }
+
+    scrobbler.onPlayerState(pState.status);
+    state.listenbrainzQueueCount = scrobbler.getQueueLength();
 
     if (!suppressNextRender) render();
   },
@@ -1133,10 +1178,61 @@ appEl.addEventListener('click', async (e) => {
       writeStorage('signal_song_history_v1', []);
       render();
       break;
+    case 'toggle-listenbrainz-scrobble':
+      state.listenbrainz = {
+        ...state.listenbrainz,
+        enabled: !state.listenbrainz?.enabled,
+      };
+      writeStorage('signal_listenbrainz_v1', state.listenbrainz);
+      if (state.listenbrainz.enabled) {
+        if (state.nowPlaying) scrobbler.onMetadata(state.nowPlaying, state.player.status);
+        scrobbler.flushQueue();
+      } else {
+        scrobbler.stop();
+      }
+      state.listenbrainzQueueCount = scrobbler.getQueueLength();
+      showToast(state.listenbrainz.enabled ? 'ListenBrainz scrobbling enabled.' : 'ListenBrainz scrobbling paused.');
+      render();
+      break;
+    case 'listenbrainz-disconnect':
+      scrobbler.stop();
+      try {
+        localStorage.removeItem('signal_listenbrainz_v1');
+        localStorage.removeItem('signal_listenbrainz_queue_v1');
+      } catch {
+        // ignore
+      }
+      state.listenbrainz = {
+        token: '',
+        username: '',
+        enabled: true,
+        scrobbleCount: 0,
+        lastScrobbled: '',
+      };
+      state.listenbrainzQueueCount = 0;
+      showToast('Disconnected from ListenBrainz.');
+      render();
+      break;
     default:
       break;
   }
 });
+
+appEl.addEventListener(
+  'toggle',
+  (e) => {
+    const el = e.target;
+    if (!(el instanceof HTMLDetailsElement)) return;
+    if (el.classList.contains('filter-drawer')) {
+      state.filters.open = el.open;
+    } else if (el.classList.contains('library-tools-drawer')) {
+      state.libraryToolsOpen = el.open;
+    } else if (el.classList.contains('tools-diag-drawer')) {
+      state.toolsDiagOpen = el.open;
+    }
+  },
+  { capture: true },
+);
 
 appEl.addEventListener('submit', async (e) => {
   const form = e.target.closest('form[data-action]');
@@ -1204,6 +1300,45 @@ appEl.addEventListener('submit', async (e) => {
     form.reset();
     showToast('Custom stream saved.');
     render();
+  } else if (form.dataset.action === 'listenbrainz-connect') {
+    const token = String(new FormData(form).get('lbToken') || '').trim();
+    if (!token) {
+      showToast('Paste your ListenBrainz user token.');
+      return;
+    }
+    const workerBase = String(state.workerUrl || '').replace(/\/+$/, '');
+    if (!workerBase) {
+      showToast('Worker URL is not configured.');
+      return;
+    }
+    try {
+      const res = await fetch(`${workerBase}/api/listenbrainz/validate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token }),
+      });
+      const data = await res.json().catch(() => null);
+      if (data?.valid) {
+        state.listenbrainz = {
+          token,
+          username: data.username,
+          enabled: true,
+          scrobbleCount: state.listenbrainz?.scrobbleCount || 0,
+          lastScrobbled: '',
+        };
+        writeStorage('signal_listenbrainz_v1', state.listenbrainz);
+        form.reset();
+        if (state.nowPlaying) scrobbler.onMetadata(state.nowPlaying, state.player.status);
+        scrobbler.flushQueue();
+        state.listenbrainzQueueCount = scrobbler.getQueueLength();
+        showToast(`Connected to ListenBrainz as @${data.username}.`);
+        render();
+      } else {
+        showToast(data?.error || 'Invalid ListenBrainz token.');
+      }
+    } catch {
+      showToast('Could not validate ListenBrainz token.');
+    }
   }
 });
 
@@ -1377,6 +1512,7 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('online', () => {
   state.offline = false;
   showToast('Back online.');
+  scrobbler.flushQueue();
   if (state.player.status === 'dead-air' && state.player.station) {
     player.retry();
   }

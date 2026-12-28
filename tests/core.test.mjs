@@ -38,6 +38,7 @@ import { createLivePreviewProber } from '../src/api/edgeFeatures.js';
 import { getIsoWeekKey, computeWeeklyReceipt } from '../src/ui/pressingReceipt.js';
 import { renderNowPlayingPoster, renderListenModal } from '../src/ui/nowPlayingView.js';
 import { exportCollectorPosterPng } from '../src/ui/posterStudio.js';
+import { isEligibleSong, createScrobbleController } from '../src/api/scrobbler.js';
 
 test('Worker SSRF & origin security blocks private/internal targets and allows valid streams', () => {
   assert.equal(validateTargetUrl('http://127.0.0.1:8000/stream').ok, false);
@@ -780,5 +781,118 @@ test('looksLikeUnhandledMetadata catches encoder/config/URL/UUID/path/placeholde
   const realSongs = ['Blinding Lights', 'Housewife', '1999', 'Sweater Weather'];
   for (const title of realSongs) {
     assert.equal(looksLikeUnhandledMetadata(title), false, `Expected real song title to pass: ${title}`);
+  }
+});
+
+test('Scrobbler isEligibleSong enforces confirmed song, non-garbage, non-empty artist, and metadata guards', () => {
+  assert.equal(
+    isEligibleSong({ kind: 'song', artist: 'Queen', title: 'Radio Ga Ga', isGarbage: false }),
+    true,
+  );
+
+  for (const kind of ['ad', 'talk', 'show', 'live']) {
+    assert.equal(
+      isEligibleSong({ kind, artist: 'Queen', title: 'Radio Ga Ga', isGarbage: false }),
+      false,
+      `Expected kind=${kind} to be ineligible`,
+    );
+  }
+
+  assert.equal(
+    isEligibleSong({ kind: 'song', artist: 'Queen', title: 'Radio Ga Ga', isGarbage: true }),
+    false,
+  );
+  assert.equal(
+    isEligibleSong({ kind: 'song', artist: '   ', title: 'Radio Ga Ga', isGarbage: false }),
+    false,
+  );
+  assert.equal(
+    isEligibleSong({ kind: 'song', artist: 'Queen', title: 'AutoDJ', isGarbage: false }),
+    false,
+  );
+  assert.equal(
+    isEligibleSong({ kind: 'song', artist: 'Queen', title: 'AAC|48000|stereo', isGarbage: false }),
+    false,
+  );
+});
+
+test('Scrobbler enforces 30s early-change minimum and 45s playback threshold', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const prevStorageDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const prevFetch = globalThis.fetch;
+  const store = new Map();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem(k) { return store.has(k) ? store.get(k) : null; },
+      setItem(k, v) { store.set(k, String(v)); },
+      removeItem(k) { store.delete(k); },
+    },
+  });
+  const scrobbledBatches = [];
+  const listenTypes = [];
+  globalThis.fetch = async (url, opts = {}) => {
+    if (String(url).endsWith('/api/listenbrainz/submit')) {
+      const payload = JSON.parse(opts.body);
+      listenTypes.push(payload.listenType);
+      if (payload.listenType === 'single') {
+        scrobbledBatches.push(payload.payload);
+        return { ok: true, status: 200, async json() { return { ok: true, accepted: payload.payload.length }; } };
+      }
+      return { ok: true, status: 200, async json() { return { ok: true }; } };
+    }
+    return { ok: true, status: 200, async json() { return { ok: true }; } };
+  };
+  const drainMicrotasks = async () => {
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+  };
+
+  try {
+    const controller = createScrobbleController({
+      getWorkerUrl: () => 'http://127.0.0.1:8787',
+      getAuth: () => ({ enabled: true, token: 'lb-token-123' }),
+    });
+
+    // Under 30s before track change -> not scrobbled
+    controller.onMetadata(
+      { stationuuid: 'st1', kind: 'song', artist: 'Artist A', title: 'Short Play', artworkStatus: 'found' },
+      'playing',
+    );
+    t.mock.timers.tick(29_000);
+    controller.onMetadata(
+      { stationuuid: 'st1', kind: 'song', artist: 'Artist B', title: 'Early Change Track', artworkStatus: 'found' },
+      'playing',
+    );
+    await drainMicrotasks();
+    assert.equal(scrobbledBatches.length, 0);
+    assert.ok(listenTypes.includes('playing_now'));
+
+    // 31s (>= 30s) before track change -> scrobbled on change
+    t.mock.timers.tick(31_000);
+    controller.onMetadata(
+      { stationuuid: 'st1', kind: 'song', artist: 'Artist C', title: 'Full 45s Track', artworkStatus: 'found' },
+      'playing',
+    );
+    await drainMicrotasks();
+    assert.equal(scrobbledBatches.length, 1);
+    assert.equal(scrobbledBatches[0][0].track_metadata.track_name, 'Early Change Track');
+    assert.equal(store.get('signal_listenbrainz_queue_v1'), '[]');
+
+    // 45s continuous playback -> auto-scrobbles via timer without track change
+    t.mock.timers.tick(45_000);
+    await drainMicrotasks();
+    assert.equal(scrobbledBatches.length, 2);
+    assert.equal(scrobbledBatches[1][0].track_metadata.track_name, 'Full 45s Track');
+    assert.ok(listenTypes.includes('single'));
+
+    controller.stop();
+  } finally {
+    t.mock.timers.reset();
+    if (prevStorageDesc) {
+      Object.defineProperty(globalThis, 'localStorage', prevStorageDesc);
+    } else {
+      delete globalThis.localStorage;
+    }
+    globalThis.fetch = prevFetch;
   }
 });
