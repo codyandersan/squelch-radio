@@ -16,16 +16,48 @@ I made it because the free options I tried each got something wrong. [myradioglo
 
 ## What it does
 
-- Shows the title and artist of the song playing, fetches the album art, and colours the screen from it.
-- Tells you when it isn't a song. You get "Ad break", "Just talking", or "Dead air" when a stream drops, instead of a junk title.
-- Searches stations by name. You can filter by country, language, genre, codec and minimum bitrate, or look at trending, top voted and popular ones. "Near me" uses your location if you allow it. There's also a dial view for flicking through stations.
-- Keeps your saved stations, which you can export to a file and import again. It also logs the songs you heard this session, with buttons to look each one up on Spotify, YouTube Music or Apple Music.
-- Has a sleep timer (15 to 60 minutes), a data saver mode, lock screen controls, and a dark theme.
-- Lets you share a station as a link, or save a poster image of what's playing.
-- Installs as an app from your browser.
-- Has keyboard shortcuts on desktop: `Space` to play or pause, `M` to mute, `[` and `]` for the previous and next station, `F` to save a station, `/` to search, `D` for dark or light.
+**Lots of stations**
 
-There are no accounts and no analytics, your saved stations and history stay in your browser.
+- Plays stations from [Radio Browser](https://www.radio-browser.info), which lists more than 50,000 of them from all over the world. Some are dead, but there's plenty left.
+- Search by name, then narrow it down by country, language, genre, codec or minimum bitrate. Or just look at what's trending, top voted or popular.
+- "Near me" finds stations around you, if you let it use your location.
+- "Vibe" lets you type a mood in plain words and turns it into a search.
+- There's a dial view, if you'd rather flick through stations like on an old radio.
+- Got your own stream? Paste the link and it plays.
+
+**Knows what's playing**
+
+- Shows the song title and artist, fetches the album art and colours the screen to match.
+- Some rows in the station list show the current song before you press play.
+- Says "Ad break", "Just talking" or "Dead air" instead of showing a junk title.
+- **True Squelch:** during ads it can mute until the music is back, or jump to the next station. It's off until you turn it on.
+- Got it wrong? Flag the station and tell it whether it's playing a track, a show, talk or an ad.
+- Shows lyrics when it can find them.
+- Opens the song in Spotify, YouTube Music or Apple Music.
+
+**Keeps track**
+
+- Save stations, export them as JSON or M3U (works in VLC and mpv), and import JSON, M3U or PLS files.
+- Keeps your recent stations and a log of the songs you heard.
+- Charts your listening minutes for the last 14 days.
+- Makes a weekly "pressing receipt" of your listening that you can save as an image.
+- Scrobbles to [ListenBrainz](https://listenbrainz.org) if you connect your account.
+
+**Show it off**
+
+- Share a station as a link.
+- Save a poster of what's playing, in story, square or desktop size.
+- Copy a live badge for a station to put in your own README.
+
+**The small stuff**
+
+- Sleep timer (15, 30, 45 or 60 minutes) that you can extend.
+- Data saver mode, which prefers lighter streams and skips album art.
+- Lock screen controls and a dark theme.
+- Installs as an app from your browser.
+- Keyboard shortcuts on desktop: `Space` to play or pause, `M` to mute, `[` and `]` for the previous and next station, `F` to save a station, `/` to search, `D` for dark or light.
+
+There are no accounts and no analytics. Your saved stations and history stay in your browser.
 
 ## How it works
 
@@ -77,7 +109,7 @@ Most things you'd want to change are in `src/config.js`: how often it polls, the
 
 ## Thanks
 
-[Radio Browser](https://www.radio-browser.info) for the stations, the iTunes Search API, Deezer, MusicBrainz and the Cover Art Archive for album art, [hls.js](https://github.com/video-dev/hls.js) for HLS streams, and Cloudflare for hosting. The fonts are Anton, IBM Plex Sans and Noto Sans Devanagari. Squelch isn't affiliated with any of them.
+[Radio Browser](https://www.radio-browser.info) for the stations, the iTunes Search API, Deezer, MusicBrainz and the Cover Art Archive for album art, [LRCLIB](https://lrclib.net), Lyrics.ovh and others for lyrics, [hls.js](https://github.com/video-dev/hls.js) for HLS streams, and Cloudflare for hosting. The fonts are Anton, IBM Plex Sans and Noto Sans Devanagari. Squelch isn't affiliated with any of them.
 
 MIT licensed. See [LICENSE](LICENSE).
 

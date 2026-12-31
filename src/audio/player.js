@@ -5,7 +5,7 @@
  * - Buffering/stall watchdog with exponential backoff reconnect
  * - HLS ID3 timed metadata extraction (TIT2 / TPE1)
  * - Media Session API integration (lock-screen & notification controls)
- * - Sleep timer, wake-to-station alarm, and daily listening stats
+ * - Sleep timer and daily listening stats
  */
 
 import { CONFIG } from '../config.js';
