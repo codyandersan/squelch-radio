@@ -9,6 +9,7 @@
  *   GET /api/artwork?artist=...&title=...  (Deezer + MusicBrainz fallback, edge-cached 24h)
  *   GET /api/favicon?homepage=<url>        (apple-touch-icon / og:image lookup, edge-cached 24h)
  *   GET /api/track-links?artist=...&title=... (YouTube Music direct track lookup, edge-cached 7d)
+ *   GET /api/lyrics?artist=...&title=...&album=...&duration=...&appleTrackId=... (multi-provider plain-text lyrics, edge-cached 7d)
  *   GET /api/liner-notes?station=...&artist=...&title=...&tags=...&provider=... (edge-cached 7d)
  *   GET /api/vibe-match?q=...&provider=... (natural-language vibe filter matcher, edge-cached 24h)
  *   POST /api/listenbrainz/validate        (ListenBrainz token validation, no-store)
@@ -23,6 +24,7 @@ import { lookupFallbackArtwork } from './artworkProxy.js';
 import { fetchStationIcon } from './faviconProxy.js';
 import { classifyWithAi, getAiStatus } from './aiClassify.js';
 import { submitListenBrainzListens, validateListenBrainzToken } from './listenbrainz.js';
+import { lookupTrackLyrics } from './lyrics.js';
 import {
   UUID_RE,
   fetchStationByUuidForEdge,
@@ -488,6 +490,38 @@ export default {
       }
 
       const result = await lookupYoutubeMusicTrack(artist, title, timeoutMs);
+      const response = jsonResponse(result, 200, corsHeaders, result.found ? Math.max(ttl, 604800) : 3600);
+      ctx.waitUntil(cache.put(cacheKey, response.clone()));
+      return response;
+    }
+
+    // 5b. Multi-provider plain-text lyrics waterfall (edge-cached 7d)
+    if (url.pathname === '/api/lyrics') {
+      const artist = (url.searchParams.get('artist') || '').trim().slice(0, 120);
+      const title = (url.searchParams.get('title') || '').trim().slice(0, 140);
+      const album = (url.searchParams.get('album') || '').trim().slice(0, 140);
+      const durationSec = Math.max(0, parseInt(url.searchParams.get('duration') || '0', 10) || 0);
+      const appleTrackId = (url.searchParams.get('appleTrackId') || '').trim().slice(0, 32);
+
+      if (!title) {
+        return jsonResponse({ ok: false, found: false, error: 'Missing title parameter' }, 400, corsHeaders);
+      }
+
+      const ttl = parseInt(env.ARTWORK_CACHE_TTL || '604800', 10);
+      const timeoutMs = parseInt(env.API_TIMEOUT_MS || '4500', 10);
+      const cacheKey = new Request(
+        `https://cache.signal-radio.internal/lyrics?v=1&a=${encodeURIComponent(artist.toLowerCase())}&t=${encodeURIComponent(title.toLowerCase())}&d=${durationSec}`,
+      );
+
+      const cached = await cache.match(cacheKey);
+      if (cached) {
+        const res = new Response(cached.body, cached);
+        corsHeaders.forEach((v, k) => res.headers.set(k, v));
+        res.headers.set('X-Signal-Cache', 'HIT');
+        return res;
+      }
+
+      const result = await lookupTrackLyrics({ artist, title, album, durationSec, appleTrackId }, timeoutMs);
       const response = jsonResponse(result, 200, corsHeaders, result.found ? Math.max(ttl, 604800) : 3600);
       ctx.waitUntil(cache.put(cacheKey, response.clone()));
       return response;

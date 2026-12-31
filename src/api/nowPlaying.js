@@ -266,6 +266,7 @@ export function createNowPlayingController({
       artworkUrl: final.kind === 'song' ? art.artworkUrl || null : null,
       artworkSource: art.source || null,
       artworkStatus: art.status,
+      appleTrackId: final.kind === 'song' ? art.trackId || '' : '',
       trackViewUrl: final.kind === 'song' ? art.trackViewUrl || '' : '',
       deepLinks: final.kind === 'song' && art.deepLinks ? { ...art.deepLinks } : null,
       isRepeat: final.isRepeat,
@@ -379,6 +380,7 @@ export function createNowPlayingController({
         artworkUrl: nextArtworkUrl,
         artworkSource: forcedGarbage ? null : aiArt.source || meta.artworkSource,
         artworkStatus: forcedGarbage ? 'none' : aiArt.status,
+        appleTrackId: !forcedGarbage && nextKind === 'song' ? aiArt.trackId || meta.appleTrackId || '' : '',
         trackViewUrl: !forcedGarbage && nextKind === 'song' ? aiArt.trackViewUrl || meta.trackViewUrl || '' : '',
         deepLinks:
           !forcedGarbage && nextKind === 'song' && (aiArt.deepLinks || meta.deepLinks)

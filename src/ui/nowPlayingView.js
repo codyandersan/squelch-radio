@@ -26,6 +26,7 @@ export function renderNowPlayingPoster(state) {
     isFavourite,
     offline,
     stationOverride = 'auto',
+    lyrics = null,
   } = state;
   const station = player.station;
 
@@ -152,6 +153,86 @@ export function renderNowPlayingPoster(state) {
       ? `<div class="poster-monogram" aria-hidden="true"><span>${escapeHtml(monogramInitials)}</span></div>`
       : `<div class="poster-art-empty" aria-hidden="true"><span>FM</span></div>`;
 
+  const hasActiveSong =
+    !offline &&
+    Boolean(station) &&
+    player.status !== 'dead-air' &&
+    nowPlaying?.stationuuid === station.stationuuid &&
+    nowPlaying?.kind === 'song' &&
+    Boolean(nowPlaying?.title) &&
+    !RAW_ATTR_GUARD.test(nowPlaying.title) &&
+    !looksLikeUnhandledMetadata(nowPlaying.title);
+  const lyricsOpen = Boolean((isLiveSong || hasActiveSong) && lyrics?.open);
+  const lyricsHeadline = isLiveSong ? headline : nowPlaying?.title || headline;
+  const lyricsSubline = isLiveSong ? subline : nowPlaying?.artist || station?.name || subline;
+  const lyricsImageUrl = isLiveSong ? imageUrl : nowPlaying?.artworkUrl || imageUrl;
+  const lyricsStatus = lyrics?.status || 'idle';
+  const lyricsSource = lyrics?.source || '';
+  const lyricsStanzas = lyrics?.text
+    ? String(lyrics.text)
+        .split(/\n{2,}/)
+        .map((block) => block.trim())
+        .filter(Boolean)
+        .map((block) => {
+          const linesHtml = block
+            .split('\n')
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .map((line) => `<span class="lyrics-line">${escapeHtml(line)}</span>`)
+            .join('');
+          return `<p class="lyrics-stanza">${linesHtml}</p>`;
+        })
+        .join('')
+    : '';
+  const miniArtHtml = lyricsImageUrl
+    ? `<img class="lyrics-mini-art" src="${escapeHtml(lyricsImageUrl)}" alt="" aria-hidden="true" />`
+    : '';
+  const lyricsBgHtml = lyricsImageUrl
+    ? `<img class="lyrics-bg-art" src="${escapeHtml(lyricsImageUrl)}" alt="" aria-hidden="true" /><div class="lyrics-bg-halftone" aria-hidden="true"></div>`
+    : `<div class="lyrics-bg-halftone" aria-hidden="true"></div>`;
+
+  const lyricsOverlayHtml = lyricsOpen
+    ? `
+      <div class="poster-lyrics-overlay" role="region" aria-label="Track lyrics">
+        ${lyricsBgHtml}
+        <div class="lyrics-header">
+          <div class="lyrics-header-meta">
+            ${miniArtHtml}
+            <div class="lyrics-mini-copy">
+              <span class="lyrics-track-title">${escapeHtml(lyricsHeadline)}</span>
+              <span class="lyrics-track-artist">${escapeHtml(lyricsSubline)}</span>
+            </div>
+          </div>
+          <button type="button" class="lyrics-close-btn" data-action="close-lyrics" aria-label="Close lyrics">
+            ${ICONS.close}
+          </button>
+        </div>
+        <div class="poster-lyrics-body" tabindex="0">
+          ${
+            lyricsStatus === 'loading'
+              ? `<div class="lyrics-state"><span class="lyrics-state-title">Finding lyrics…</span><span class="lyrics-state-sub">Matching the current track.</span><div class="lyrics-loading-bar" aria-hidden="true"></div></div>`
+              : lyricsStatus === 'instrumental'
+                ? `<div class="lyrics-state"><span class="lyrics-state-title">Instrumental</span><span class="lyrics-state-sub">No vocal lyrics for this track.</span></div>`
+                : lyricsStatus === 'ready' && lyricsStanzas
+                  ? `<div class="lyrics-text">${lyricsStanzas}</div>${lyricsSource ? `<div class="lyrics-colophon"><span>Lyrics via ${escapeHtml(lyricsSource)}</span></div>` : ''}`
+                  : lyricsStatus === 'error'
+                    ? `<div class="lyrics-state"><span class="lyrics-state-title">Lyrics unavailable</span><span class="lyrics-state-sub">Could not reach lyrics service right now.</span><button type="button" class="btn-listen-on lyrics-retry-btn" data-action="retry-lyrics">${ICONS.retry}<span>Retry</span></button></div>`
+                    : `<div class="lyrics-state"><span class="lyrics-state-title">No lyrics on file</span><span class="lyrics-state-sub">This track may be instrumental or not yet indexed.</span></div>`
+          }
+        </div>
+        <div class="lyrics-dock">
+          <div class="lyrics-dock-group">
+            <button type="button" class="lyrics-dock-btn" data-action="prev-station" aria-label="Previous station">${ICONS.prev}</button>
+            <button type="button" class="lyrics-dock-btn lyrics-dock-btn--primary" data-action="toggle-play" aria-label="${isPlaying ? 'Pause' : 'Play'}">
+              ${isPlaying ? ICONS.pause : ICONS.play}
+            </button>
+            <button type="button" class="lyrics-dock-btn" data-action="next-station" aria-label="Next station">${ICONS.next}</button>
+          </div>
+          <button type="button" class="lyrics-dock-btn ${isFavourite ? 'is-active' : ''}" data-action="toggle-fav" aria-label="${isFavourite ? 'Remove from Saved' : 'Save station'}" aria-pressed="${isFavourite ? 'true' : 'false'}">${isFavourite ? ICONS.heartFilled : ICONS.heart}</button>
+        </div>
+      </div>`
+    : '';
+
   return `
     <section class="poster-stage" aria-label="Now Playing">
       <div class="poster-top-strip">
@@ -166,7 +247,7 @@ export function renderNowPlayingPoster(state) {
         </span>
       </div>
 
-      <div class="poster-frame">
+      <div class="poster-frame ${lyricsOpen ? 'is-lyrics-open' : ''}">
         <div class="poster-art-wrap">
           ${artHtml}
           <div class="poster-halftone" aria-hidden="true"></div>
@@ -175,6 +256,8 @@ export function renderNowPlayingPoster(state) {
         <div class="poster-headline-overlay">
           <h1 class="poster-title ${sizeClass} ${scriptClass}" data-text="${escapeHtml(headline)}">${escapeHtml(headline)}</h1>
         </div>
+
+        ${lyricsOverlayHtml}
       </div>
 
       <div class="poster-colophon">
@@ -182,17 +265,29 @@ export function renderNowPlayingPoster(state) {
           <p class="poster-artist">${escapeHtml(subline)}</p>
           ${
             isLiveSong
-              ? `<button
-                  class="btn-listen-on"
-                  data-action="open-listen-modal"
-                  data-source="now-playing"
-                  data-query="${escapeHtml(toDisplayCase(`${nowPlaying.artist} ${nowPlaying.title}`.trim()))}"
-                  data-label="${escapeHtml(toDisplayCase(nowPlaying.title))}"
-                  aria-label="Open track in a music app"
-                >
-                  ${ICONS.external}
-                  <span>Listen on</span>
-                </button>`
+              ? `<div class="poster-actions">
+                  <button
+                    type="button"
+                    class="btn-listen-on btn-lyrics ${lyricsOpen ? 'is-active' : ''}"
+                    data-action="toggle-lyrics"
+                    aria-pressed="${lyricsOpen ? 'true' : 'false'}"
+                    aria-label="${lyricsOpen ? 'Hide lyrics' : 'Show lyrics'}"
+                  >
+                    ${ICONS.lyrics}
+                    <span>Lyrics</span>
+                  </button>
+                  <button
+                    class="btn-listen-on"
+                    data-action="open-listen-modal"
+                    data-source="now-playing"
+                    data-query="${escapeHtml(toDisplayCase(`${nowPlaying.artist} ${nowPlaying.title}`.trim()))}"
+                    data-label="${escapeHtml(toDisplayCase(nowPlaying.title))}"
+                    aria-label="Open track in a music app"
+                  >
+                    ${ICONS.external}
+                    <span>Listen on</span>
+                  </button>
+                </div>`
               : canFlagMeta
                 ? `<button type="button" class="btn-listen-on btn-flag-meta" data-action="open-override-modal" aria-label="Flag or override classification" title="Flag or override classification">${ICONS.flag}<span>Flag</span></button>`
                 : ''

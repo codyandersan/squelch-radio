@@ -14,6 +14,7 @@ import {
   getDirectoryFacets,
 } from './api/radioBrowser.js';
 import { createNowPlayingController } from './api/nowPlaying.js';
+import { buildLyricsCacheKey, fetchTrackLyrics } from './api/lyrics.js';
 import { createScrobbleController } from './api/scrobbler.js';
 import { resolveStationThumbnail } from './api/artwork.js';
 import { fetchAiStatus, clearAiCache } from './api/aiClassifier.js';
@@ -149,11 +150,112 @@ const state = {
     sleepMinutes: null,
   },
   nowPlaying: null,
+  lyrics: {
+    open: false,
+    key: '',
+    status: 'idle',
+    text: '',
+    source: '',
+    instrumental: false,
+  },
   stationThumb: '',
   toast: '',
 };
 
 let searchAbort = null;
+let lyricsAbort = null;
+
+function resetLyricsState({ close = false } = {}) {
+  if (lyricsAbort) {
+    lyricsAbort.abort();
+    lyricsAbort = null;
+  }
+  state.lyrics = {
+    open: close ? false : state.lyrics.open,
+    key: '',
+    status: 'idle',
+    text: '',
+    source: '',
+    instrumental: false,
+  };
+}
+
+async function loadLyricsForCurrentTrack({ bypassCache = false } = {}) {
+  const np = state.nowPlaying;
+  if (!np || np.kind !== 'song' || !np.title) {
+    resetLyricsState({ close: true });
+    render();
+    return;
+  }
+
+  const key = buildLyricsCacheKey(np.artist, np.title);
+  if (!bypassCache && state.lyrics.key === key && ['ready', 'instrumental', 'not-found'].includes(state.lyrics.status)) {
+    state.lyrics.open = true;
+    render();
+    return;
+  }
+
+  if (lyricsAbort) lyricsAbort.abort();
+  lyricsAbort = new AbortController();
+  const signal = lyricsAbort.signal;
+
+  state.lyrics = {
+    open: true,
+    key,
+    status: 'loading',
+    text: '',
+    source: '',
+    instrumental: false,
+  };
+  render();
+
+  const res = await fetchTrackLyrics(
+    {
+      artist: np.artist || '',
+      title: np.title || '',
+      album: np.album || '',
+      durationSec: np.durationSec || 0,
+      appleTrackId: np.appleTrackId || '',
+    },
+    { signal, bypassCache },
+  );
+
+  if (signal.aborted || res?.aborted) return;
+  const curNp = state.nowPlaying;
+  if (!curNp || curNp.kind !== 'song' || buildLyricsCacheKey(curNp.artist, curNp.title) !== key) {
+    return;
+  }
+
+  if (res?.found) {
+    state.lyrics = {
+      open: state.lyrics.open,
+      key,
+      status: res.instrumental ? 'instrumental' : 'ready',
+      text: res.lyrics || '',
+      source: res.source || '',
+      instrumental: Boolean(res.instrumental),
+    };
+  } else if (res?.ok) {
+    state.lyrics = {
+      open: state.lyrics.open,
+      key,
+      status: 'not-found',
+      text: '',
+      source: '',
+      instrumental: false,
+    };
+  } else {
+    state.lyrics = {
+      open: state.lyrics.open,
+      key,
+      status: 'error',
+      text: '',
+      source: '',
+      instrumental: false,
+    };
+  }
+  render();
+}
 let toastTimer = null;
 let suppressNextRender = false;
 let retintSeq = 0;
@@ -318,6 +420,19 @@ const nowPlayingCtrl = createNowPlayingController({
   onUpdate: async (meta) => {
     const prevNp = state.nowPlaying;
     state.nowPlaying = meta;
+
+    if (meta?.kind === 'song' && meta?.title) {
+      const nextKey = buildLyricsCacheKey(meta.artist, meta.title);
+      if (state.lyrics.key && state.lyrics.key !== nextKey) {
+        if (state.lyrics.open) {
+          loadLyricsForCurrentTrack();
+        } else {
+          resetLyricsState({ close: false });
+        }
+      }
+    } else if (state.lyrics.open || state.lyrics.key) {
+      resetLyricsState({ close: true });
+    }
 
     // True Squelch: auto-mute or auto-hop on deterministic or high-confidence ad breaks
     const isConfidentAd =
@@ -522,6 +637,7 @@ function playStation(station) {
   nowPlayingCtrl.stop();
   scrobbler.stop();
   state.nowPlaying = null;
+  resetLyricsState({ close: true });
   state.stationThumb = '';
   state.listenModal = null;
   if (state.squelchMutedByApp) {
@@ -645,6 +761,7 @@ function renderRightPanel() {
 }
 
 function render() {
+  const prevLyricsScroll = appEl.querySelector('.poster-lyrics-body')?.scrollTop || 0;
   const posterHtml = renderNowPlayingPoster({
     player: state.player,
     nowPlaying: state.nowPlaying,
@@ -653,6 +770,7 @@ function render() {
     offline: state.offline,
     accentHex: state.accentHex,
     stationOverride: state.player.station ? (state.stationOverrides[state.player.station.stationuuid] || 'auto') : 'auto',
+    lyrics: state.lyrics,
   });
 
   const panelHtml = renderRightPanel();
@@ -718,6 +836,10 @@ function render() {
       <button type="button" class="toast-close-btn" data-action="dismiss-toast" aria-label="Dismiss message">${ICONS.close}</button>
     </div>
   `;
+  if (prevLyricsScroll > 0) {
+    const bodyEl = appEl.querySelector('.poster-lyrics-body');
+    if (bodyEl) bodyEl.scrollTop = prevLyricsScroll;
+  }
 }
 
 // Android / Browser Back button SPA navigation
@@ -818,6 +940,25 @@ appEl.addEventListener('click', async (e) => {
       } catch {
         showToast(shareUrl);
       }
+      break;
+    }
+    case 'toggle-lyrics': {
+      if (state.lyrics.open) {
+        state.lyrics.open = false;
+        render();
+      } else {
+        loadLyricsForCurrentTrack();
+      }
+      break;
+    }
+    case 'close-lyrics': {
+      state.lyrics.open = false;
+      render();
+      appEl.querySelector('[data-action="toggle-lyrics"]')?.focus();
+      break;
+    }
+    case 'retry-lyrics': {
+      loadLyricsForCurrentTrack({ bypassCache: true });
       break;
     }
     case 'open-listen-modal': {
@@ -1532,6 +1673,12 @@ appEl.addEventListener('input', (e) => {
 
 // Desktop keyboard shortcuts
 window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && state.lyrics.open) {
+    state.lyrics.open = false;
+    render();
+    appEl.querySelector('[data-action="toggle-lyrics"]')?.focus();
+    return;
+  }
   if (e.key === 'Escape' && state.overrideModalOpen) {
     state.overrideModalOpen = false;
     render();

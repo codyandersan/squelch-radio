@@ -27,5 +27,6 @@ export const ICONS = {
   download: `<svg class="icon icon--btn" viewBox="0 0 24 24" aria-hidden="true"><rect x="10.5" y="3" width="3" height="10" fill="currentColor"/><polygon points="5,11 12,18 19,11" fill="currentColor"/><rect x="4" y="19" width="16" height="2.5" fill="currentColor"/></svg>`,
   upload: `<svg class="icon icon--btn" viewBox="0 0 24 24" aria-hidden="true"><rect x="10.5" y="10" width="3" height="10" fill="currentColor"/><polygon points="5,12 12,5 19,12" fill="currentColor"/><rect x="4" y="19" width="16" height="2.5" fill="currentColor"/></svg>`,
   close: `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="5" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2.5"/><line x1="19" y1="5" x2="5" y2="19" stroke="currentColor" stroke-width="2.5"/></svg>`,
+  lyrics: `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="2.5" fill="currentColor"/><rect x="3" y="9.5" width="13" height="2.5" fill="currentColor"/><rect x="3" y="15" width="16" height="2.5" fill="currentColor"/><rect x="3" y="20" width="9" height="2" fill="currentColor"/></svg>`,
   flag: `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="2.5" height="18" fill="currentColor"/><polygon points="6.5,4 20,4 16.5,8.5 20,13 6.5,13" fill="currentColor"/></svg>`,
 };

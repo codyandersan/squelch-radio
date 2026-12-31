@@ -46,6 +46,7 @@ import { createLivePreviewProber } from '../src/api/edgeFeatures.js';
 import { getIsoWeekKey, computeWeeklyReceipt } from '../src/ui/pressingReceipt.js';
 import { renderNowPlayingPoster, renderListenModal, buildListenLinks } from '../src/ui/nowPlayingView.js';
 import { renderSettingsView } from '../src/ui/drawers.js';
+import { cleanPlainLyrics, extractAppleMusicLyrics, isLyricsMatch } from '../worker/src/lyrics.js';
 import { exportCollectorPosterPng } from '../src/ui/posterStudio.js';
 import { isEligibleSong, createScrobbleController } from '../src/api/scrobbler.js';
 
@@ -1242,4 +1243,121 @@ test('Regression: Tools Diagnostics drawer wraps status list and actions inside 
     listenbrainzQueueCount: 0,
   });
   assert.match(html, /<details class="tools-diag-drawer"[^>]*>[\s\S]*?<div class="tools-diag-body">[\s\S]*?<div class="api-status-list">[\s\S]*?<div class="settings-row">[\s\S]*?<\/div>\s*<\/details>/);
+});
+
+test('Lyrics: cleanPlainLyrics strips LRC/ELRC timestamps, headers, and Lyrics.ovh prefix', () => {
+  const raw = [
+    'Paroles de la chanson Pearls par Sade',
+    '[ar:Sade]',
+    '[ti:Pearls]',
+    '[00:38.27]There <00:38.50>is a woman in Somalia',
+    '[00:43.70]Scraping for pearls on the roadside',
+    '',
+    '',
+    '',
+    '[00:48.10]There is a force stronger than nature',
+  ].join('\n');
+  const cleaned = cleanPlainLyrics(raw);
+  assert.equal(
+    cleaned,
+    'There is a woman in Somalia\nScraping for pearls on the roadside\n\nThere is a force stronger than nature',
+  );
+});
+
+test('Lyrics: extractAppleMusicLyrics joins syllable parts and preserves verse breaks', () => {
+  const sample = {
+    content: [
+      {
+        sectionBegin: 1000,
+        text: [
+          { text: 'There', part: false },
+          { text: 'is', part: false },
+          { text: 'a', part: false },
+          { text: 'woman', part: false },
+          { text: 'in', part: false },
+          { text: 'Soma', part: true },
+          { text: 'lia', part: false },
+        ],
+      },
+      {
+        sectionBegin: 5000,
+        text: [
+          { text: 'Scraping', part: false },
+          { text: 'for', part: false },
+          { text: 'pearls', part: false },
+          { text: 'on', part: false },
+          { text: 'the', part: false },
+          { text: 'road', part: true },
+          { text: 'side', part: false },
+        ],
+      },
+    ],
+  };
+  assert.equal(
+    extractAppleMusicLyrics(sample),
+    'There is a woman in Somalia\n\nScraping for pearls on the roadside',
+  );
+});
+
+test('Lyrics: isLyricsMatch verifies artist & title while rejecting wrong songs', () => {
+  assert.equal(
+    isLyricsMatch({
+      expectedArtist: 'Pink Pantheress / Zara Larsson',
+      expectedTitle: 'Stateside',
+      matchedArtist: 'PinkPantheress',
+      matchedTitle: 'Stateside (Radio Edit)',
+    }),
+    true,
+  );
+  assert.equal(
+    isLyricsMatch({
+      expectedArtist: 'PinkPantheress / Zara Larsson',
+      expectedTitle: 'Stateside',
+      matchedArtist: 'PinkPantheress',
+      matchedTitle: 'Stateside (Radio Edit)',
+    }),
+    true,
+  );
+  assert.equal(
+    isLyricsMatch({
+      expectedArtist: 'Sade',
+      expectedTitle: 'Pearls',
+      matchedArtist: 'Sade',
+      matchedTitle: 'Smooth Operator',
+    }),
+    false,
+  );
+});
+
+test('Lyrics UI: renders Lyrics button next to Listen on and luminous sleeve overlay when open', () => {
+  const html = renderNowPlayingPoster({
+    player: { station: { stationuuid: 'st-1', name: 'KIIS FM', tags: ['pop'] }, status: 'playing', volume: 0.8, muted: false },
+    nowPlaying: { stationuuid: 'st-1', kind: 'song', artist: 'Sade', title: 'Pearls', artworkUrl: 'https://example.com/art.jpg' },
+    stationThumb: '',
+    isFavourite: false,
+    offline: false,
+    lyrics: { open: true, status: 'ready', text: 'Line one\nLine two\n\nVerse two', source: 'LRCLIB', instrumental: false },
+  });
+  assert.match(html, /data-action="toggle-lyrics"/);
+  assert.match(html, /data-action="open-listen-modal"/);
+  assert.match(html, /poster-frame is-lyrics-open/);
+  assert.match(html, /poster-lyrics-overlay/);
+  assert.match(html, /lyrics-mini-art/);
+  assert.match(html, /Lyrics via LRCLIB/);
+  assert.ok(html.includes('<p class="lyrics-stanza"><span class="lyrics-line">Line one</span><span class="lyrics-line">Line two</span></p><p class="lyrics-stanza"><span class="lyrics-line">Verse two</span></p>'));
+  assert.doesNotMatch(html, /data-action="focus-lyric"/);
+  assert.doesNotMatch(html, />Done</);
+
+  // Keeps lyrics overlay open during transient connecting/buffering on resume
+  const bufferingHtml = renderNowPlayingPoster({
+    player: { station: { stationuuid: 'st-1', name: 'KIIS FM', tags: ['pop'] }, status: 'buffering', volume: 0.8, muted: false },
+    nowPlaying: { stationuuid: 'st-1', kind: 'song', artist: 'Sade', title: 'Pearls', artworkUrl: 'https://example.com/art.jpg' },
+    stationThumb: '',
+    isFavourite: false,
+    offline: false,
+    lyrics: { open: true, status: 'ready', text: 'Line one', source: 'LRCLIB', instrumental: false },
+  });
+  assert.match(bufferingHtml, /poster-frame is-lyrics-open/);
+  assert.match(bufferingHtml, /poster-lyrics-overlay/);
+  assert.match(bufferingHtml, /lyrics-track-title">Pearls</);
 });
