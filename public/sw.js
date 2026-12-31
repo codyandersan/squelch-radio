@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'squelch-shell-v2';
+const SHELL_CACHE = 'squelch-shell-v3';
 const SHELL_ASSETS = [
   '/',
   '/manifest.webmanifest',
@@ -10,6 +10,7 @@ const SHELL_ASSETS = [
 ];
 
 self.addEventListener('install', (event) => {
+  self.skipWaiting();
   event.waitUntil(
     caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL_ASSETS)),
   );
