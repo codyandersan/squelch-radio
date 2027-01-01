@@ -118,19 +118,30 @@ export function createNowPlayingController({
     ) {
       return false;
     }
-    if (
-      final.reason === 'spot-block-marker' ||
-      final.reason === 'ad-or-corporate-pattern' ||
-      final.reason === 'duplicate-halves-no-art'
-    ) {
+    if (final.reason === 'spot-block-marker') {
       return false;
     }
 
     // Ambiguous cases where a tiny LLM adds real value:
-    // 1. Unsplit string on music or talk station
+    // 1. Heuristic ad / duplicate-halves false positives (let AI verify before dropping real songs)
+    if (final.reason === 'ad-or-corporate-pattern' || final.reason === 'duplicate-halves-no-art') {
+      return true;
+    }
+    // 2. Heuristic show/mix matches (except repeat or explicit station-prefixed show)
+    if (
+      final.kind === 'show' &&
+      !final.isRepeat &&
+      (final.reason === 'mix-or-set-pattern' || final.reason === 'show-mix-unsplit')
+    ) {
+      return true;
+    }
+    // 3. Keyword-based talk matches only (not empty-ICY / talk-prior / channel-talk)
+    if (final.kind === 'talk' && typeof final.reason === 'string' && final.reason.startsWith('keyword:')) {
+      return true;
+    }
+    // 4. Unsplit string on music station
     if (final.kind === 'live' && final.title) return true;
-    if (final.reason === 'unsplit-talk-prior') return true;
-    // 2. Split string without confirmed artwork (could be Bollywood "Film - Song" or local sponsor ad)
+    // 5. Split string without confirmed artwork (could be Bollywood "Film - Song" or local sponsor ad)
     if (final.kind === 'song' && art.status === 'not-found') return true;
     if (final.kind === 'song' && art.status !== 'found' && !final.structured?.songSpot) return true;
     return false;
@@ -511,6 +522,20 @@ export function createNowPlayingController({
       lastUnsupportedUuid = null;
       clearTimer();
       processRawTitle(rawTitle, { supported: true });
+    },
+    resumeIfUnreachable() {
+      if (
+        isPlaying &&
+        activeStation &&
+        lastUnsupportedUuid !== activeStation.stationuuid &&
+        consecutiveFailures >= CONFIG.polling.maxConsecutiveFailures
+      ) {
+        consecutiveFailures = 0;
+        clearTimer();
+        pollOnce();
+        return true;
+      }
+      return false;
     },
     destroy() {
       processSeq += 1;

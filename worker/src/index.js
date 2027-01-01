@@ -62,6 +62,116 @@ function svgResponse(svg, status, corsHeaders, cacheSeconds = 0) {
   return new Response(svg, { status, headers });
 }
 
+const MAX_HLS_PLAYLIST_BYTES = 512 * 1024;
+
+function normalizeStreamContentType(rawContentType, finalUrl) {
+  const ct = String(rawContentType || '').trim();
+  const baseCt = ct.split(';')[0].trim().toLowerCase();
+  if (baseCt && baseCt !== 'application/octet-stream') {
+    return ct;
+  }
+
+  let pathname = '';
+  try {
+    pathname = new URL(finalUrl).pathname.toLowerCase();
+  } catch {
+    pathname = '';
+  }
+
+  if (pathname.endsWith('.aac') || pathname.endsWith('.aacp')) return 'audio/aac';
+  if (pathname.endsWith('.ogg') || pathname.endsWith('.opus')) return 'audio/ogg';
+  if (pathname.endsWith('.m3u8')) return 'application/vnd.apple.mpegurl';
+
+  return baseCt ? ct : 'audio/mpeg';
+}
+
+function isHlsPlaylist(contentType, finalUrl) {
+  if (String(contentType || '').toLowerCase().includes('mpegurl')) {
+    return true;
+  }
+  try {
+    return new URL(finalUrl).pathname.toLowerCase().endsWith('.m3u8');
+  } catch {
+    return false;
+  }
+}
+
+function toProxiedStreamUrl(rawUri, baseUrl, workerOrigin) {
+  const trimmed = String(rawUri || '').trim();
+  if (!trimmed) return rawUri;
+  let resolved;
+  try {
+    resolved = new URL(trimmed, baseUrl);
+  } catch {
+    return rawUri;
+  }
+  if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') {
+    return rawUri;
+  }
+  return `${workerOrigin}/api/stream?url=${encodeURIComponent(resolved.href)}`;
+}
+
+function rewriteHlsPlaylist(playlistText, baseUrl, workerOrigin) {
+  return playlistText
+    .split(/\r?\n/)
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return line;
+      if (trimmed.startsWith('#')) {
+        if (/^#EXT-X-(?:KEY|MAP|MEDIA):/i.test(trimmed)) {
+          return line.replace(/URI="([^"]*)"/gi, (_match, uri) => (
+            `URI="${toProxiedStreamUrl(uri, baseUrl, workerOrigin)}"`
+          ));
+        }
+        return line;
+      }
+      return toProxiedStreamUrl(trimmed, baseUrl, workerOrigin);
+    })
+    .join('\n');
+}
+
+async function readTextWithLimit(response, maxBytes) {
+  const contentLength = parseInt(response.headers.get('content-length') || '', 10);
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    response.body?.cancel?.();
+    return { ok: false, error: 'Playlist exceeds maximum size' };
+  }
+
+  const reader = response.body?.getReader?.();
+  if (!reader) {
+    const text = await response.text();
+    if (text.length > maxBytes) {
+      return { ok: false, error: 'Playlist exceeds maximum size' };
+    }
+    return { ok: true, text };
+  }
+
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        return { ok: false, error: 'Playlist exceeds maximum size' };
+      }
+      chunks.push(value);
+    }
+  } catch (err) {
+    return { ok: false, error: err?.name === 'AbortError' ? 'Stream connection timed out' : 'Failed to read playlist' };
+  }
+
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { ok: true, text: new TextDecoder('utf-8').decode(merged) };
+}
+
 function jsonResponse(payload, status, corsHeaders, cacheSeconds = 0) {
   const headers = new Headers(corsHeaders);
   headers.set('Content-Type', 'application/json; charset=utf-8');
@@ -112,6 +222,11 @@ export default {
         {
           ok: true,
           service: 'squelch-radio-worker',
+          version: '1.1',
+          ai: {
+            cloudflare: Boolean(env.AI),
+            gemini: Boolean(env.GEMINI_API_KEY),
+          },
         },
         200,
         corsHeaders,
@@ -333,8 +448,9 @@ export default {
         { ...data, fetchedAt: Date.now() },
         status,
         corsHeaders,
-        data.ok ? ttl : 0,
+        data.ok ? ttl : 10,
       );
+      response.headers.set('X-Signal-Cache', 'MISS');
 
       if (data.ok) {
         ctx.waitUntil(cache.put(cacheKey, response.clone()));
@@ -361,6 +477,7 @@ export default {
             signal: controller.signal,
             headers: {
               'User-Agent': 'SquelchRadio/1.0 (https://github.com/codyandersan)',
+              'Icy-MetaData': '0',
               Accept: 'audio/*, application/vnd.apple.mpegurl, application/x-mpegURL, */*',
             },
           },
@@ -373,6 +490,7 @@ export default {
         }
 
         const upstream = hopRes.response;
+        const finalUrl = hopRes.finalUrl || check.url.href;
 
         if (!upstream.ok || !upstream.body) {
           upstream.body?.cancel?.();
@@ -383,7 +501,8 @@ export default {
           );
         }
 
-        const ct = (upstream.headers.get('content-type') || '').toLowerCase();
+        const rawContentType = upstream.headers.get('content-type') || '';
+        const ct = rawContentType.toLowerCase();
         const isAllowedMedia =
           ct.startsWith('audio/') ||
           ct.includes('mpegurl') ||
@@ -397,9 +516,23 @@ export default {
           return jsonResponse({ error: `Refused non-audio content-type: ${ct}` }, 415, corsHeaders);
         }
 
+        const normalizedContentType = normalizeStreamContentType(rawContentType, finalUrl);
         const headers = new Headers(corsHeaders);
-        headers.set('Content-Type', upstream.headers.get('content-type') || 'audio/mpeg');
+        headers.set('Content-Type', normalizedContentType);
         headers.set('Cache-Control', 'no-store');
+        headers.set('X-Content-Type-Options', 'nosniff');
+        headers.set('X-Accel-Buffering', 'no');
+
+        if (isHlsPlaylist(normalizedContentType, finalUrl)) {
+          const playlistRes = await readTextWithLimit(upstream, MAX_HLS_PLAYLIST_BYTES);
+          if (!playlistRes.ok) {
+            return jsonResponse({ error: playlistRes.error }, 502, corsHeaders);
+          }
+          const rewritten = rewriteHlsPlaylist(playlistRes.text, finalUrl, url.origin);
+          headers.set('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
+          return new Response(rewritten, { status: 200, headers });
+        }
+
         return new Response(upstream.body, { status: 200, headers });
       } catch (err) {
         clearTimeout(connectTimer);

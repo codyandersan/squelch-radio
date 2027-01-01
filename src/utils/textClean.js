@@ -209,20 +209,45 @@ export function cleanRawStreamTitle(raw, stationName = '') {
   return text;
 }
 
-export function parseTrackString(cleaned) {
+export function parseTrackString(cleaned, stationName = '', icyName = '') {
   if (!cleaned) {
     return { artist: '', title: '', hasArtistTitleShape: false };
   }
 
-  const parts = normalizeUnicodeDashes(cleaned)
+  const normalized = normalizeUnicodeDashes(cleaned);
+  const parts = normalized
     .split(/\s+-\s+/)
     .map((p) => p.trim())
     .filter(Boolean);
 
   if (parts.length >= 2) {
+    if (
+      parts.length >= 3 &&
+      (stationName || icyName) &&
+      matchesStationIdentity(parts[0], stationName, icyName)
+    ) {
+      return {
+        artist: parts[1],
+        title: parts[2],
+        hasArtistTitleShape: true,
+      };
+    }
     return {
       artist: parts[0],
       title: parts[1],
+      hasArtistTitleShape: true,
+    };
+  }
+
+  const pipeParts = normalized
+    .split(/\s+\|\s+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  if (pipeParts.length === 2 && !looksLikeUnhandledMetadata(normalized)) {
+    return {
+      artist: pipeParts[0],
+      title: pipeParts[1],
       hasArtistTitleShape: true,
     };
   }
@@ -511,7 +536,7 @@ export function classifyBroadcast({
 }) {
   const structured = extractStructuredIcy(raw);
   const cleaned = cleanRawStreamTitle(raw, stationName);
-  const parsed = parseTrackString(cleaned);
+  const parsed = parseTrackString(cleaned, stationName, icyName);
   const talkPrior = isTalkStationPrior(stationTags);
 
   const isRepeat = /\(r\)\s*$/i.test(parsed.title || cleaned);
@@ -665,17 +690,19 @@ export function classifyBroadcast({
 
     if (artistIsStation && !titleIsStation) {
       const talkKw = matchesStrictTalkKeyword(parsed.title);
-      if (talkKw) {
+      if (talkKw && artworkStatus !== 'found') {
         return { kind: 'talk', reason: `channel-talk:${talkKw}`, artist: parsed.artist, title: parsed.title, isRepeat, structured };
       }
-      return {
-        kind: 'show',
-        reason: 'channel-prefixed-show',
-        artist: parsed.artist,
-        title: stripRepeat(parsed.title),
-        isRepeat,
-        structured,
-      };
+      if (artworkStatus !== 'found' || isRepeat) {
+        return {
+          kind: 'show',
+          reason: 'channel-prefixed-show',
+          artist: parsed.artist,
+          title: stripRepeat(parsed.title),
+          isRepeat,
+          structured,
+        };
+      }
     }
 
     if (titleIsStation && !artistIsStation) {
@@ -683,14 +710,20 @@ export function classifyBroadcast({
     }
 
     if (isShowOrMixText(cleaned, parsed.artist)) {
-      return {
-        kind: 'show',
-        reason: 'mix-or-set-pattern',
-        artist: parsed.artist,
-        title: stripRepeat(parsed.title),
-        isRepeat,
-        structured,
-      };
+      const isExplicitSetOrRepeat =
+        isRepeat ||
+        /^various\s+artists$/i.test(parsed.artist.trim()) ||
+        /\b(?:dj\s+set|live\s+set|guest\s+mix|minimix|megamix|mini\s+mix|mega\s+mix|non[\s-]?stop\s+mix|episode\s*#?\d+|with\s+dj)\b/i.test(cleaned);
+      if (artworkStatus !== 'found' || isExplicitSetOrRepeat) {
+        return {
+          kind: 'show',
+          reason: 'mix-or-set-pattern',
+          artist: parsed.artist,
+          title: stripRepeat(parsed.title),
+          isRepeat,
+          structured,
+        };
+      }
     }
 
     const talkKw = matchesStrictTalkKeyword(cleaned);
@@ -710,7 +743,12 @@ export function classifyBroadcast({
 
   // 7. No "Artist - Title" shape
   if (isShowOrMixText(cleaned)) {
-    return { kind: 'show', reason: 'show-mix-unsplit', artist: stationName, title: stripRepeat(cleaned), isRepeat, structured };
+    const isExplicitSetOrRepeat =
+      isRepeat ||
+      /\b(?:dj\s+set|live\s+set|guest\s+mix|minimix|megamix|mini\s+mix|mega\s+mix|non[\s-]?stop\s+mix|episode\s*#?\d+|with\s+dj)\b/i.test(cleaned);
+    if (artworkStatus !== 'found' || isExplicitSetOrRepeat) {
+      return { kind: 'show', reason: 'show-mix-unsplit', artist: stationName, title: stripRepeat(cleaned), isRepeat, structured };
+    }
   }
 
   const talkKw = matchesStrictTalkKeyword(cleaned);

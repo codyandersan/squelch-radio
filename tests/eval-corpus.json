@@ -1,0 +1,1141 @@
+[
+  {
+    "name": "iheart: song_spot=M Rihanna",
+    "slice": "iheart",
+    "input": {
+      "raw": "Rihanna - text=\"Where Have You Been?\" song_spot=\"M\" MediaBaseId=\"1838510\" amgArtworkURL=\"https://i.iheart.com/v3/catalog/track/15916615\" length=\"00:04:02\"",
+      "stationName": "102.7 KIIS FM Los Angeles",
+      "icyName": "102.7 KIIS-FM Los Angeles",
+      "stationTags": ["hits", "pop", "top 40"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "iheart: song_spot=F real song with length",
+    "slice": "iheart",
+    "input": {
+      "raw": "title=\"Housewife\",artist=\"TATE MCRAE\",url=\"song_spot=\"F\" MediaBaseId=\"0\" length=\"00:03:28\"",
+      "stationName": "102.7 KIIS FM Los Angeles",
+      "icyName": "102.7 KIIS-FM Los Angeles",
+      "stationTags": ["hits", "pop", "top 40"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "iheart: song_spot=M with url glitch Pitbull",
+    "slice": "iheart",
+    "input": {
+      "raw": "title=\"Give Me Everything\" artist=\"PITBULL / NE-YO\",url=\"song_spot=\"M\" MediaBaseId=\"0\" amgArtworkURL=\"http://assets.iheart.com/images/test.jpg\"",
+      "stationName": "102.7 KIIS FM Los Angeles",
+      "stationTags": ["hits", "pop"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "iheart: song_spot=M talk keyword in title Sweater Weather",
+    "slice": "iheart",
+    "input": {
+      "raw": "The Neighbourhood - text=\"Sweater Weather\" song_spot=\"M\" length=\"00:00:00\"",
+      "stationName": "102.7 KIIS FM Los Angeles",
+      "stationTags": ["hits", "pop"]
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "iheart: song_spot=M HTML entities",
+    "slice": "iheart",
+    "input": {
+      "raw": "title=\"Hello &quot;World&quot;\",artist=\"Foo &amp; Bar\",url=\"song_spot=\"M\" length=\"00:03:00\"",
+      "stationName": "Z100 New York",
+      "stationTags": ["pop", "top 40"]
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "iheart: Spot Block End zero length",
+    "slice": "iheart",
+    "input": {
+      "raw": "- text=\"Spot Block End\" amgTrackId=\"9876543\" length=\"00:00:00\"",
+      "stationName": "102.7 KIIS FM Los Angeles",
+      "stationTags": ["hits", "pop"]
+    },
+    "expectedKind": "ad"
+  },
+  {
+    "name": "iheart: Spot Block Start",
+    "slice": "iheart",
+    "input": {
+      "raw": "text=\"Spot Block Start\" spotInstanceId=\"112233\" length=\"00:00:00\"",
+      "stationName": "102.7 KIIS FM Los Angeles",
+      "stationTags": ["hits", "pop"]
+    },
+    "expectedKind": "ad"
+  },
+  {
+    "name": "iheart: song_spot=T talk segment",
+    "slice": "iheart",
+    "input": {
+      "raw": "title=\"Morning Update\",artist=\"KIIS Host\",url=\"song_spot=\"T\" MediaBaseId=\"0\" length=\"00:02:15\"",
+      "stationName": "102.7 KIIS FM Los Angeles",
+      "stationTags": ["pop", "hits"]
+    },
+    "expectedKind": "talk"
+  },
+  {
+    "name": "iheart: song_spot=F zero length spot",
+    "slice": "iheart",
+    "input": {
+      "raw": "title=\"Promo Liner\",artist=\"iHeart\",url=\"song_spot=\"F\" length=\"00:00:00\"",
+      "stationName": "102.7 KIIS FM Los Angeles",
+      "stationTags": ["pop", "hits"]
+    },
+    "expectedKind": "ad"
+  },
+  {
+    "name": "iheart: KIIS slogan pair",
+    "slice": "iheart",
+    "input": {
+      "raw": "LA's #1 Hit Music Station - 102.7 KIIS FM",
+      "stationName": "102.7 KIIS FM LOS ANGELES",
+      "stationTags": ["hits", "pop"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "iheart: station prefix 3-part string",
+    "slice": "iheart",
+    "input": {
+      "raw": "102.7 KIIS FM - Dua Lipa - Levitating",
+      "stationName": "102.7 KIIS FM Los Angeles",
+      "stationTags": ["pop", "hits"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "iheart: Dua Lipa Houdini song_spot=M",
+    "slice": "iheart",
+    "input": {
+      "raw": "Dua Lipa - text=\"Houdini\" song_spot=\"M\" length=\"00:03:06\"",
+      "stationName": "102.7 KIIS FM Los Angeles",
+      "stationTags": ["pop", "hits"]
+    },
+    "expectedKind": "song"
+  },
+
+  {
+    "name": "somafm: Groove Salad standard track",
+    "slice": "somafm",
+    "input": {
+      "raw": "Tycho - Awake",
+      "stationName": "SomaFM: Groove Salad",
+      "stationTags": ["ambient", "chillout", "electronic"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "somafm: Drone Zone ambient track",
+    "slice": "somafm",
+    "input": {
+      "raw": "Steve Roach - Structures from Silence",
+      "stationName": "SomaFM: Drone Zone",
+      "stationTags": ["ambient", "drone", "electronic"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "somafm: Def Con Radio track with mix in parentheses",
+    "slice": "somafm",
+    "input": {
+      "raw": "Aphex Twin - Windowlicker (Acid Mix)",
+      "stationName": "SomaFM: DEF CON Radio",
+      "stationTags": ["electronic", "techno"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "somafm: Secret Agent track",
+    "slice": "somafm",
+    "input": {
+      "raw": "Combustible Edison - Spy vs. Spy",
+      "stationName": "SomaFM: Secret Agent",
+      "stationTags": ["lounge", "jazz", "spy"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "somafm: Lush track with pipe separator",
+    "slice": "somafm",
+    "input": {
+      "raw": "Cocteau Twins | Cherry-Coloured Funk",
+      "stationName": "SomaFM: Lush",
+      "stationTags": ["dream pop", "ambient", "indie"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "somafm: Indie Pop Rocks track",
+    "slice": "somafm",
+    "input": {
+      "raw": "Alvvays - Archie, Marry Me",
+      "stationName": "SomaFM: Indie Pop Rocks!",
+      "stationTags": ["indie", "pop", "rock"]
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "somafm: Beat Blender guest mix",
+    "slice": "somafm",
+    "input": {
+      "raw": "DJ Shadow - Guest Mix",
+      "stationName": "SomaFM: Beat Blender",
+      "stationTags": ["electronic", "downtempo"]
+    },
+    "expectedKind": "show"
+  },
+  {
+    "name": "somafm: station promo URL",
+    "slice": "somafm",
+    "input": {
+      "raw": "somafm.com",
+      "stationName": "SomaFM: Groove Salad",
+      "stationTags": ["ambient", "electronic"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "somafm: commercial free liner",
+    "slice": "somafm",
+    "input": {
+      "raw": "Commercial Free Listener Supported Radio",
+      "stationName": "SomaFM: Groove Salad",
+      "stationTags": ["ambient", "electronic"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "somafm: Groove Salad live set",
+    "slice": "somafm",
+    "input": {
+      "raw": "Bonobo - Live Set",
+      "stationName": "SomaFM: Groove Salad",
+      "stationTags": ["ambient", "electronic"]
+    },
+    "expectedKind": "show"
+  },
+
+  {
+    "name": "bbc: World Service empty ICY",
+    "slice": "bbc",
+    "input": {
+      "raw": "",
+      "stationName": "BBC World Service",
+      "stationTags": ["news", "talk"]
+    },
+    "expectedKind": "talk"
+  },
+  {
+    "name": "bbc: Radio 1 normal song",
+    "slice": "bbc",
+    "input": {
+      "raw": "Charli XCX - Apple",
+      "stationName": "BBC Radio 1",
+      "stationTags": ["pop", "hits", "music"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "bbc: Radio 1 song with (Radio Mix)",
+    "slice": "bbc",
+    "input": {
+      "raw": "Fred again.. - Delilah (Radio Mix)",
+      "stationName": "BBC Radio 1",
+      "stationTags": ["pop", "electronic", "music"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "bbc: Radio 4 news bulletin",
+    "slice": "bbc",
+    "input": {
+      "raw": "BBC Radio 4 - Six O'Clock News Bulletin",
+      "stationName": "BBC Radio 4",
+      "stationTags": ["news", "talk", "public radio"]
+    },
+    "expectedKind": "talk"
+  },
+  {
+    "name": "bbc: Radio 4 unsplit weather",
+    "slice": "bbc",
+    "input": {
+      "raw": "Weather Forecast for the UK",
+      "stationName": "BBC Radio 4",
+      "stationTags": ["news", "talk"]
+    },
+    "expectedKind": "talk"
+  },
+  {
+    "name": "bbc: Radio 6 Music track",
+    "slice": "bbc",
+    "input": {
+      "raw": "Fontaines D.C. - Starburster",
+      "stationName": "BBC Radio 6 Music",
+      "stationTags": ["indie", "alternative", "rock"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "bbc: 6 Music station-prefixed show",
+    "slice": "bbc",
+    "input": {
+      "raw": "BBC Radio 6 Music - Lauren Laverne",
+      "stationName": "BBC Radio 6 Music",
+      "stationTags": ["indie", "alternative", "music"]
+    },
+    "expectedKind": "show"
+  },
+  {
+    "name": "bbc: Radio 2 sports update",
+    "slice": "bbc",
+    "input": {
+      "raw": "BBC Radio 2 - Sports Update",
+      "stationName": "BBC Radio 2",
+      "stationTags": ["pop", "music", "news"]
+    },
+    "expectedKind": "talk"
+  },
+  {
+    "name": "bbc: Radio 1 Essential Mix DJ set",
+    "slice": "bbc",
+    "input": {
+      "raw": "Essential Mix Episode #412 - Four Tet",
+      "stationName": "BBC Radio 1",
+      "stationTags": ["electronic", "music"]
+    },
+    "expectedKind": "show"
+  },
+  {
+    "name": "bbc: World Service domain .uk",
+    "slice": "bbc",
+    "input": {
+      "raw": "bbc.co.uk",
+      "stationName": "BBC World Service",
+      "stationTags": ["news", "talk"]
+    },
+    "expectedKind": "talk"
+  },
+
+  {
+    "name": "npr: empty ICY on news/talk",
+    "slice": "npr",
+    "input": {
+      "raw": "",
+      "stationName": "NPR News",
+      "stationTags": ["news", "public radio", "talk"]
+    },
+    "expectedKind": "talk"
+  },
+  {
+    "name": "npr: Morning Edition headlines",
+    "slice": "npr",
+    "input": {
+      "raw": "Morning Edition - Headlines",
+      "stationName": "NPR News",
+      "stationTags": ["news", "talk", "public radio"]
+    },
+    "expectedKind": "talk"
+  },
+  {
+    "name": "npr: Interview segment",
+    "slice": "npr",
+    "input": {
+      "raw": "Fresh Air - Interview with Author",
+      "stationName": "WHYY FM",
+      "stationTags": ["public radio", "talk", "news"]
+    },
+    "expectedKind": "talk"
+  },
+  {
+    "name": "npr: Underwriting message",
+    "slice": "npr",
+    "input": {
+      "raw": "Underwriting Message",
+      "stationName": "KQED Public Radio",
+      "stationTags": ["public radio", "news", "talk"]
+    },
+    "expectedKind": "ad"
+  },
+  {
+    "name": "npr: KEXP music track despite public radio tag",
+    "slice": "npr",
+    "input": {
+      "raw": "Khruangbin - Texas Sun",
+      "stationName": "KEXP 90.3 FM",
+      "stationTags": ["indie", "alternative", "public radio", "music"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "npr: Traffic update",
+    "slice": "npr",
+    "input": {
+      "raw": "Traffic Update",
+      "stationName": "WNYC 93.9 FM",
+      "stationTags": ["news", "talk", "public radio"]
+    },
+    "expectedKind": "talk"
+  },
+  {
+    "name": "npr: Morning show",
+    "slice": "npr",
+    "input": {
+      "raw": "Morning Show",
+      "stationName": "WBEZ Chicago",
+      "stationTags": ["news", "talk"]
+    },
+    "expectedKind": "talk"
+  },
+  {
+    "name": "npr: Sponsored by message",
+    "slice": "npr",
+    "input": {
+      "raw": "Sponsored by Local Credit Union",
+      "stationName": "KCRW",
+      "stationTags": ["public radio", "news"]
+    },
+    "expectedKind": "ad"
+  },
+  {
+    "name": "npr: Tiny Desk song with [Live]",
+    "slice": "npr",
+    "input": {
+      "raw": "Anderson .Paak - Come Down [Live]",
+      "stationName": "KCRW Eclectic 24",
+      "stationTags": ["indie", "eclectic", "music"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "npr: podcast promo",
+    "slice": "npr",
+    "input": {
+      "raw": "Planet Money Podcast",
+      "stationName": "NPR One",
+      "stationTags": ["news", "talk", "podcast"]
+    },
+    "expectedKind": "talk"
+  },
+
+  {
+    "name": "bollywood: Arijit Singh standard track",
+    "slice": "bollywood",
+    "input": {
+      "raw": "Arijit Singh - Kesariya",
+      "stationName": "Radio Mirchi 98.3 FM",
+      "stationTags": ["bollywood", "hindi", "pop"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "bollywood: Mohammed Rafi retro track",
+    "slice": "bollywood",
+    "input": {
+      "raw": "Mohammed Rafi - Kya Hua Tera Vada",
+      "stationName": "Hits Of Mohammed Rafi",
+      "stationTags": ["bollywood", "oldies", "hindi"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "bollywood: multi-artist Film song",
+    "slice": "bollywood",
+    "input": {
+      "raw": "Pritam, Arijit Singh - Channa Mereya",
+      "stationName": "Bollywood Hits Radio",
+      "stationTags": ["bollywood", "hindi", "music"]
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "bollywood: A.R. Rahman with Club Mix",
+    "slice": "bollywood",
+    "input": {
+      "raw": "A.R. Rahman - Chaiyya Chaiyya (Club Mix)",
+      "stationName": "Fever 104 FM",
+      "stationTags": ["bollywood", "hindi", "dance"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "bollywood: Pvt Ltd advertiser",
+    "slice": "bollywood",
+    "input": {
+      "raw": "ABC Jewellers Pvt. Ltd. - ABC Jewellers Pvt. Ltd.",
+      "stationName": "Radio Mirchi 98.3 FM",
+      "stationTags": ["bollywood", "hindi"]
+    },
+    "expectedKind": "ad"
+  },
+  {
+    "name": "bollywood: .in station URL",
+    "slice": "bollywood",
+    "input": {
+      "raw": "radiomirchi.in",
+      "stationName": "Radio Mirchi 98.3 FM",
+      "stationTags": ["bollywood", "hindi"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "bollywood: station promo coming up next",
+    "slice": "bollywood",
+    "input": {
+      "raw": "Coming Up Next on Radio City",
+      "stationName": "Radio City 91.1 FM",
+      "stationTags": ["bollywood", "hindi"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "bollywood: unsplit Bollywood song rescued by art",
+    "slice": "bollywood",
+    "input": {
+      "raw": "Tum Hi Ho",
+      "stationName": "Desi Music Radio",
+      "stationTags": ["bollywood", "hindi"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "bollywood: Kishore Kumar with | separator",
+    "slice": "bollywood",
+    "input": {
+      "raw": "Kishore Kumar | Pal Pal Dil Ke Paas",
+      "stationName": "Retro Bollywood",
+      "stationTags": ["bollywood", "oldies"]
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "bollywood: Lata Mangeshkar unsplit no art",
+    "slice": "bollywood",
+    "input": {
+      "raw": "Lag Jaa Gale",
+      "stationName": "Classic Hindi FM",
+      "stationTags": ["bollywood", "hindi", "oldies"],
+      "artworkStatus": "not-found"
+    },
+    "expectedKind": "live"
+  },
+
+  {
+    "name": "non-latin: Japanese City Pop",
+    "slice": "non-latin",
+    "input": {
+      "raw": "山下達郎 - RIDE ON TIME",
+      "stationName": "J-Pop Sakura",
+      "stationTags": ["jpop", "japanese", "pop"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "non-latin: Korean K-Pop",
+    "slice": "non-latin",
+    "input": {
+      "raw": "아이유 - 밤편지",
+      "stationName": "K-Pop FM",
+      "stationTags": ["kpop", "pop", "music"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "non-latin: Arabic track",
+    "slice": "non-latin",
+    "input": {
+      "raw": "فيروز - نسم علينا الهوى",
+      "stationName": "Beirut Classic Radio",
+      "stationTags": ["arabic", "classic", "music"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "non-latin: Devanagari track",
+    "slice": "non-latin",
+    "input": {
+      "raw": "अरिजीत सिंह - तुम ही हो",
+      "stationName": "Hindi Gold FM",
+      "stationTags": ["hindi", "bollywood", "music"]
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "non-latin: Cyrillic track",
+    "slice": "non-latin",
+    "input": {
+      "raw": "Кино - Группа крови",
+      "stationName": "Rock FM",
+      "stationTags": ["rock", "music"]
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "non-latin: Greek track with Unicode dash",
+    "slice": "non-latin",
+    "input": {
+      "raw": "Νίκος Βέρτης \u2013 Θέλω να με νιώσεις",
+      "stationName": "Athens FM",
+      "stationTags": ["greek", "pop", "music"]
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "non-latin: mojibake French artist",
+    "slice": "non-latin",
+    "input": {
+      "raw": "BeyoncÃ© - Crazy in Love",
+      "stationName": "NRJ France",
+      "stationTags": ["pop", "hits", "music"]
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "non-latin: Japanese .jp URL",
+    "slice": "non-latin",
+    "input": {
+      "raw": "nhk.or.jp",
+      "stationName": "Tokyo FM",
+      "stationTags": ["jpop", "music"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "non-latin: Energy Zürich U+02D7 dash",
+    "slice": "non-latin",
+    "input": {
+      "raw": "Jason Derulo ˗ Breathing",
+      "stationName": "Energy Zürich (NRJ)",
+      "stationTags": ["mainstream", "news", "pop", "swiss"]
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "non-latin: Chinese track",
+    "slice": "non-latin",
+    "input": {
+      "raw": "周杰倫 - 晴天",
+      "stationName": "Taipei Pop Radio",
+      "stationTags": ["pop", "music"]
+    },
+    "expectedKind": "song"
+  },
+
+  {
+    "name": "dj-bumper: NTS show with repeat (R)",
+    "slice": "dj-bumper",
+    "input": {
+      "raw": "NTS 1 - Mobbs (R)",
+      "stationName": "NTS RADIO 1",
+      "stationTags": ["community radio", "dj sets"]
+    },
+    "expectedKind": "show"
+  },
+  {
+    "name": "dj-bumper: KIIS Dance minimix with [NG LQ]",
+    "slice": "dj-bumper",
+    "input": {
+      "raw": "Various Artists - KIIS MINIMIX [DJ TRIPLE XL MINIMIX 166] [NG LQ]",
+      "stationName": "KIIS Dance Australia (AAC+)",
+      "stationTags": ["dance", "non-stop music"]
+    },
+    "expectedKind": "show"
+  },
+  {
+    "name": "dj-bumper: Megamix",
+    "slice": "dj-bumper",
+    "input": {
+      "raw": "Club 90s Megamix",
+      "stationName": "Dance FM",
+      "stationTags": ["dance", "90s"]
+    },
+    "expectedKind": "show"
+  },
+  {
+    "name": "dj-bumper: Nonstop mix",
+    "slice": "dj-bumper",
+    "input": {
+      "raw": "DJ Nova - Nonstop Mix",
+      "stationName": "Pulse Radio",
+      "stationTags": ["house", "dance"]
+    },
+    "expectedKind": "show"
+  },
+  {
+    "name": "dj-bumper: With DJ",
+    "slice": "dj-bumper",
+    "input": {
+      "raw": "Friday Night Sessions with DJ Kicks",
+      "stationName": "Ibiza Live",
+      "stationTags": ["electronic", "house"]
+    },
+    "expectedKind": "show"
+  },
+  {
+    "name": "dj-bumper: Mix #42",
+    "slice": "dj-bumper",
+    "input": {
+      "raw": "Resident - Mix #42",
+      "stationName": "Rinse FM",
+      "stationTags": ["electronic", "bass"]
+    },
+    "expectedKind": "show"
+  },
+  {
+    "name": "dj-bumper: You're listening to",
+    "slice": "dj-bumper",
+    "input": {
+      "raw": "You're listening to Classic Rock 101",
+      "stationName": "Classic Rock 101",
+      "stationTags": ["rock", "classic rock"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "dj-bumper: Text keyword to short code",
+    "slice": "dj-bumper",
+    "input": {
+      "raw": "Text WIN to 82945",
+      "stationName": "Hot 97",
+      "stationTags": ["hip hop", "pop"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "dj-bumper: Commercial free slogan",
+    "slice": "dj-bumper",
+    "input": {
+      "raw": "Commercial Free 90s Weekend",
+      "stationName": "90s Hits FM",
+      "stationTags": ["90s", "hits"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "dj-bumper: Station ID slogan pair",
+    "slice": "dj-bumper",
+    "input": {
+      "raw": "Capital FM - All The Hits",
+      "stationName": "Capital FM",
+      "stationTags": ["pop", "hits"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "dj-bumper: Trailing station ID",
+    "slice": "dj-bumper",
+    "input": {
+      "raw": "Best Music All Day - Hot 99.5",
+      "stationName": "Hot 99.5 FM",
+      "stationTags": ["pop", "hits"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "dj-bumper: Explicit DJ set even with artwork found",
+    "slice": "dj-bumper",
+    "input": {
+      "raw": "Disclosure - DJ Set",
+      "stationName": "NTS Radio 1",
+      "stationTags": ["electronic", "house"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "show"
+  },
+
+  {
+    "name": "ad-injection: Topdog Technologies duplicate",
+    "slice": "ad-injection",
+    "input": {
+      "raw": "Topdog Technologies, Inc - Topdog Technologies, Inc",
+      "stationName": "102.7 KIIS FM Los Angeles",
+      "stationTags": ["hits", "pop"]
+    },
+    "expectedKind": "ad"
+  },
+  {
+    "name": "ad-injection: STOPSET marker",
+    "slice": "ad-injection",
+    "input": {
+      "raw": "STOPSET",
+      "stationName": "Q102 FM",
+      "stationTags": ["pop", "top 40"]
+    },
+    "expectedKind": "ad"
+  },
+  {
+    "name": "ad-injection: AdBreak marker",
+    "slice": "ad-injection",
+    "input": {
+      "raw": "AdBreak 04",
+      "stationName": "Kiss 108",
+      "stationTags": ["pop", "hits"]
+    },
+    "expectedKind": "ad"
+  },
+  {
+    "name": "ad-injection: AD_BREAK marker",
+    "slice": "ad-injection",
+    "input": {
+      "raw": "AD_BREAK",
+      "stationName": "Power 106",
+      "stationTags": ["hip hop", "pop"]
+    },
+    "expectedKind": "ad"
+  },
+  {
+    "name": "ad-injection: Geico duplicate halves",
+    "slice": "ad-injection",
+    "input": {
+      "raw": "Geico - Geico",
+      "stationName": "Z100",
+      "stationTags": ["pop", "hits"]
+    },
+    "expectedKind": "ad"
+  },
+  {
+    "name": "ad-injection: Commercial break",
+    "slice": "ad-injection",
+    "input": {
+      "raw": "Commercial Break",
+      "stationName": "Rock 105",
+      "stationTags": ["rock"]
+    },
+    "expectedKind": "ad"
+  },
+  {
+    "name": "ad-injection: Paid programming",
+    "slice": "ad-injection",
+    "input": {
+      "raw": "Paid Programming",
+      "stationName": "Local AM 760",
+      "stationTags": ["oldies", "music"]
+    },
+    "expectedKind": "ad"
+  },
+  {
+    "name": "ad-injection: Brought to you by",
+    "slice": "ad-injection",
+    "input": {
+      "raw": "Brought to you by Acme Motors",
+      "stationName": "Country 103",
+      "stationTags": ["country"]
+    },
+    "expectedKind": "ad"
+  },
+  {
+    "name": "ad-injection: Trademark brand ad",
+    "slice": "ad-injection",
+    "input": {
+      "raw": "State Farm® - Here to Help",
+      "stationName": "98.1 FM",
+      "stationTags": ["pop", "hits"]
+    },
+    "expectedKind": "ad"
+  },
+  {
+    "name": "ad-injection: Local pharmacy",
+    "slice": "ad-injection",
+    "input": {
+      "raw": "CVS Pharmacy - Save Today",
+      "stationName": "Lite FM",
+      "stationTags": ["pop", "soft rock"]
+    },
+    "expectedKind": "ad"
+  },
+
+  {
+    "name": "tricky-song: (Radio Mix) real song",
+    "slice": "tricky-song",
+    "input": {
+      "raw": "Daft Punk - One More Time (Radio Mix)",
+      "stationName": "FIP",
+      "stationTags": ["electronic", "pop"]
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "tricky-song: (Club Mix) real song",
+    "slice": "tricky-song",
+    "input": {
+      "raw": "Calvin Harris - Summer (Club Mix)",
+      "stationName": "Dance Hits FM",
+      "stationTags": ["dance", "pop"]
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "tricky-song: [Live] real song",
+    "slice": "tricky-song",
+    "input": {
+      "raw": "Fleetwood Mac - Silver Springs [Live]",
+      "stationName": "Classic Rock FM",
+      "stationTags": ["rock", "classic rock"]
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "tricky-song: Song w/ Guest artist",
+    "slice": "tricky-song",
+    "input": {
+      "raw": "Gorillaz - Feel Good Inc w/ De La Soul",
+      "stationName": "Alt Nation",
+      "stationTags": ["alternative", "rock"]
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "tricky-song: Song with [DJ Edit]",
+    "slice": "tricky-song",
+    "input": {
+      "raw": "Peggy Gou - (It Goes Like) Nanana [DJ Edit]",
+      "stationName": "Club FM",
+      "stationTags": ["house", "electronic"]
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "tricky-song: Bad News rescued by artwork",
+    "slice": "tricky-song",
+    "input": {
+      "raw": "Owen Pallett - Bad News",
+      "stationName": "Indie FM",
+      "stationTags": ["indie", "alternative"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "tricky-song: Single word matching one station token",
+    "slice": "tricky-song",
+    "input": {
+      "raw": "Gold",
+      "stationName": "Gold FM Classic Hits",
+      "stationTags": ["oldies", "pop"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "tricky-song: 3-part remaster string",
+    "slice": "tricky-song",
+    "input": {
+      "raw": "David Bowie - Heroes - 1977 Remaster",
+      "stationName": "Classic Rock 95.5",
+      "stationTags": ["rock", "oldies"]
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "tricky-song: Queen Radio Ga Ga skipped artwork",
+    "slice": "tricky-song",
+    "input": {
+      "raw": "Queen - Radio Ga Ga",
+      "stationName": "Classic Rock",
+      "stationTags": ["rock"],
+      "artworkStatus": "skipped"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "tricky-song: Oasis Live Forever error artwork",
+    "slice": "tricky-song",
+    "input": {
+      "raw": "Oasis - Live Forever",
+      "stationName": "Indie FM",
+      "stationTags": ["indie", "rock"],
+      "artworkStatus": "error"
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "tricky-song: Artist | Title format",
+    "slice": "tricky-song",
+    "input": {
+      "raw": "Radiohead | Paranoid Android",
+      "stationName": "Alt FM",
+      "stationTags": ["alternative", "rock"]
+    },
+    "expectedKind": "song"
+  },
+  {
+    "name": "tricky-song: Weather song rescued by art",
+    "slice": "tricky-song",
+    "input": {
+      "raw": "The Crowded House - Weather With You",
+      "stationName": "80s Hits",
+      "stationTags": ["80s", "pop"],
+      "artworkStatus": "found"
+    },
+    "expectedKind": "song"
+  },
+
+  {
+    "name": "garbage: bare .radio URL",
+    "slice": "garbage",
+    "input": {
+      "raw": "coolhits.radio",
+      "stationName": "Cool Hits",
+      "stationTags": ["pop", "hits"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "garbage: bare .stream URL",
+    "slice": "garbage",
+    "input": {
+      "raw": "mystation.stream",
+      "stationName": "My Station",
+      "stationTags": ["pop"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "garbage: bare .live URL",
+    "slice": "garbage",
+    "input": {
+      "raw": "lofi.live",
+      "stationName": "Lofi Live",
+      "stationTags": ["chill", "ambient"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "garbage: bare .tv URL",
+    "slice": "garbage",
+    "input": {
+      "raw": "musicbox.tv",
+      "stationName": "Music Box",
+      "stationTags": ["pop"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "garbage: encoder pipe config",
+    "slice": "garbage",
+    "input": {
+      "raw": "AAC|48000|stereo",
+      "stationName": "Test FM",
+      "stationTags": ["pop", "hits"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "garbage: key-value stream status",
+    "slice": "garbage",
+    "input": {
+      "raw": "stream_status=offline;retry=5",
+      "stationName": "Test FM",
+      "stationTags": ["pop", "hits"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "garbage: AutoDJ placeholder",
+    "slice": "garbage",
+    "input": {
+      "raw": "AutoDJ",
+      "stationName": "Test FM",
+      "stationTags": ["pop", "hits"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "garbage: NO METADATA placeholder",
+    "slice": "garbage",
+    "input": {
+      "raw": "NO METADATA",
+      "stationName": "Test FM",
+      "stationTags": ["pop", "hits"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "garbage: Windows file path",
+    "slice": "garbage",
+    "input": {
+      "raw": "C:\\Music\\track01.mp3",
+      "stationName": "Test FM",
+      "stationTags": ["pop", "hits"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "garbage: bare UUID",
+    "slice": "garbage",
+    "input": {
+      "raw": "550e8400-e29b-41d4-a716-446655440000",
+      "stationName": "Test FM",
+      "stationTags": ["pop", "hits"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "garbage: XML payload",
+    "slice": "garbage",
+    "input": {
+      "raw": "<?xml version=\"1.0\"?><track/>",
+      "stationName": "Test FM",
+      "stationTags": ["pop", "hits"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "garbage: IP:port stream",
+    "slice": "garbage",
+    "input": {
+      "raw": "192.168.1.10:8000/stream.aac",
+      "stationName": "Test FM",
+      "stationTags": ["pop", "hits"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "garbage: empty on music station",
+    "slice": "garbage",
+    "input": {
+      "raw": "",
+      "stationName": "KIIS 100.9 Kampala",
+      "stationTags": ["hot hits"]
+    },
+    "expectedKind": "live"
+  },
+  {
+    "name": "garbage: bare .au/.ca/.info domain",
+    "slice": "garbage",
+    "input": {
+      "raw": "triplej.net.au",
+      "stationName": "Triple J",
+      "stationTags": ["alternative", "indie"]
+    },
+    "expectedKind": "live"
+  }
+]

@@ -92,6 +92,14 @@ function isInterruptedPlayError(err) {
   return /interrupted by a new load|interrupted by a call to pause/i.test(msg);
 }
 
+function isSafariOrIos() {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const isIos = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isSafari = /Safari/i.test(ua) && !/Chrome|Chromium|CriOS|FxiOS|EdgiOS|Android/i.test(ua);
+  return isIos || isSafari;
+}
+
 export function createAudioPlayer({
   getWorkerUrl,
   onStateChange,
@@ -110,8 +118,41 @@ export function createAudioPlayer({
   let reconnectAttempts = 0;
   let reconnectTimer = null;
   let stallTimer = null;
+  let healthyPlayTimer = null;
+  let progressWatchdogId = null;
   let useProxy = false;
   let playSessionId = 0;
+  let tearingDown = false;
+  let pendingReconnectSuccess = false;
+
+  // HLS recovery state (reset on fresh stream or sustained healthy playback)
+  let hlsNetworkRecovered = false;
+  let hlsMediaRecovered = false;
+  let hlsMediaErrorCount = 0;
+
+  // Progress-based stall watchdog state
+  let lastProgressAt = null;
+  let lastCurrentTime = 0;
+
+  // Lightweight stream health metrics
+  let connectStartedAt = null;
+  let ttfaMs = null;
+  let rebufferCount = 0;
+  let reconnectSuccessCount = 0;
+  let reconnectFailCount = 0;
+  let deadAirCount = 0;
+  let nonFatalHlsErrors = 0;
+
+  function getHealthSnapshot() {
+    return {
+      ttfaMs,
+      rebufferCount,
+      reconnectSuccessCount,
+      reconnectFailCount,
+      deadAirCount,
+      nonFatalHlsErrors,
+    };
+  }
 
   // Volume persistence
   const savedVol = readStorage('signal_volume_v1', 0.85);
@@ -145,10 +186,25 @@ export function createAudioPlayer({
       muted: audio.muted,
       usingProxy: useProxy,
       reconnectAttempts,
+      health: getHealthSnapshot(),
       sleepEndsAt,
       sleepMinutes,
       sleepFading,
     });
+  }
+
+  function stopHealthyPlayTimer() {
+    if (healthyPlayTimer) {
+      clearTimeout(healthyPlayTimer);
+      healthyPlayTimer = null;
+    }
+  }
+
+  function stopProgressWatchdog() {
+    if (progressWatchdogId) {
+      clearInterval(progressWatchdogId);
+      progressWatchdogId = null;
+    }
   }
 
   function clearTimers() {
@@ -159,6 +215,22 @@ export function createAudioPlayer({
     if (stallTimer) {
       clearTimeout(stallTimer);
       stallTimer = null;
+    }
+    stopHealthyPlayTimer();
+    stopProgressWatchdog();
+  }
+
+  function teardownMedia() {
+    tearingDown = true;
+    try {
+      destroyHls();
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
+    } catch {
+      // ignore teardown errors
+    } finally {
+      tearingDown = false;
     }
   }
 
@@ -226,6 +298,7 @@ export function createAudioPlayer({
   function armStallWatchdog(sessionId) {
     if (stallTimer) clearTimeout(stallTimer);
     stallTimer = setTimeout(() => {
+      stallTimer = null;
       if (sessionId !== playSessionId) return;
       if (status === 'connecting' || status === 'buffering') {
         handleStreamFailure('Stream stalled while buffering.', sessionId);
@@ -233,10 +306,47 @@ export function createAudioPlayer({
     }, CONFIG.audio.stallTimeoutMs);
   }
 
+  function startProgressWatchdog(sessionId) {
+    stopProgressWatchdog();
+    lastCurrentTime = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+    lastProgressAt = Date.now();
+    progressWatchdogId = setInterval(() => {
+      if (sessionId !== playSessionId || status !== 'playing') {
+        stopProgressWatchdog();
+        return;
+      }
+      const cur = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+      if (cur !== lastCurrentTime) {
+        lastCurrentTime = cur;
+        lastProgressAt = Date.now();
+      } else if (lastProgressAt && Date.now() - lastProgressAt >= CONFIG.audio.stallTimeoutMs) {
+        stopProgressWatchdog();
+        handleStreamFailure('Stream froze silently.', sessionId);
+      }
+    }, 2_000);
+  }
+
+  function startHealthyPlayTimer(sessionId) {
+    stopHealthyPlayTimer();
+    const healthyMs = CONFIG.audio.healthyPlayResetMs ?? 12_000;
+    healthyPlayTimer = setTimeout(() => {
+      healthyPlayTimer = null;
+      if (sessionId !== playSessionId || status !== 'playing') return;
+      reconnectAttempts = 0;
+      hlsNetworkRecovered = false;
+      hlsMediaRecovered = false;
+      hlsMediaErrorCount = 0;
+    }, healthyMs);
+  }
+
   function handleStreamFailure(reason, sessionId = playSessionId) {
     if (sessionId !== playSessionId) return;
     if (!currentStation || status === 'paused' || status === 'idle') return;
+    if (reconnectTimer) return; // Ignore duplicate/chained failures during retry wait
+
     clearTimers();
+    // Tear down failing media BEFORE scheduling reconnect so chained error/ended events cannot cancel the timer
+    teardownMedia();
 
     if (reconnectAttempts < CONFIG.audio.maxReconnectAttempts) {
       reconnectAttempts += 1;
@@ -244,12 +354,16 @@ export function createAudioPlayer({
       const isHttpStream = /^http:\/\//i.test(currentStation.url_resolved || '');
       const mustProxy = isHttpsPage && isHttpStream;
       const tryProxy = mustProxy || reconnectAttempts % 2 === 0;
-      const delay = CONFIG.audio.reconnectBaseDelayMs * 2 ** (reconnectAttempts - 1);
+      const maxDelay = CONFIG.audio.maxReconnectDelayMs ?? 15_000;
+      const expDelay = Math.min(maxDelay, CONFIG.audio.reconnectBaseDelayMs * 2 ** (reconnectAttempts - 1));
+      const jitter = 0.75 + Math.random() * 0.5;
+      const delay = Math.min(maxDelay, Math.round(expDelay * jitter));
       status = 'buffering';
       errorDetail = `Reconnecting (${reconnectAttempts}/${CONFIG.audio.maxReconnectAttempts})...`;
       emit();
 
       reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
         if (sessionId !== playSessionId) return;
         if (currentStation && status !== 'paused' && status !== 'idle') {
           startStream(currentStation, { forceProxy: tryProxy, isRetry: true });
@@ -258,8 +372,10 @@ export function createAudioPlayer({
       return;
     }
 
-    destroyHls();
     stopStatsTicker();
+    if (reconnectAttempts > 0) reconnectFailCount += 1;
+    deadAirCount += 1;
+    pendingReconnectSuccess = false;
     status = 'dead-air';
     errorDetail = reason || 'Stream failed to respond.';
     emit();
@@ -268,13 +384,24 @@ export function createAudioPlayer({
   async function startStream(station, { forceProxy = false, isRetry = false } = {}) {
     const sessionId = ++playSessionId;
     clearTimers();
-    destroyHls();
+    // Pause and clear any previous source BEFORE async hls.js import
+    teardownMedia();
 
     if (!isRetry) {
       reconnectAttempts = 0;
       errorDetail = '';
+      connectStartedAt = Date.now();
+      ttfaMs = null;
+      pendingReconnectSuccess = false;
+      hlsNetworkRecovered = false;
+      hlsMediaRecovered = false;
+      hlsMediaErrorCount = 0;
+    } else {
+      pendingReconnectSuccess = true;
     }
 
+    lastProgressAt = null;
+    lastCurrentTime = 0;
     currentStation = station;
     status = 'connecting';
     emit();
@@ -286,65 +413,94 @@ export function createAudioPlayer({
 
     try {
       if (isHls) {
-        if (audio.canPlayType('application/vnd.apple.mpegurl')) {
+        const preferNativeHls = isSafariOrIos() && audio.canPlayType('application/vnd.apple.mpegurl');
+        if (preferNativeHls) {
           audio.src = streamUrl;
           await audio.play();
         } else {
           const { default: Hls } = await import('hls.js');
           if (sessionId !== playSessionId) return;
-          if (!Hls.isSupported()) {
-            throw new Error('HLS is not supported in this browser.');
-          }
-          hlsInstance = new Hls({
-            enableWorker: true,
-            lowLatencyMode: false,
-            backBufferLength: 30,
-          });
-          hlsInstance.loadSource(streamUrl);
-          hlsInstance.attachMedia(audio);
-
-          hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {
-            if (sessionId !== playSessionId) return;
-            audio.play().catch((err) => {
-              if (sessionId !== playSessionId || isInterruptedPlayError(err)) return;
-              handleStreamFailure(err?.message || 'Unable to play HLS stream.', sessionId);
+          if (Hls.isSupported()) {
+            hlsInstance = new Hls({
+              enableWorker: true,
+              lowLatencyMode: false,
+              backBufferLength: 30,
+              liveSyncDurationCount: 3,
+              liveMaxLatencyDurationCount: 8,
+              maxBufferLength: 30,
+              maxMaxBufferLength: 60,
+              manifestLoadingTimeOut: 10000,
+              manifestLoadingMaxRetry: 3,
+              levelLoadingTimeOut: 10000,
+              fragLoadingTimeOut: 15000,
+              fragLoadingMaxRetry: 3,
+              fragLoadingRetryDelay: 1000,
+              nudgeMaxRetry: 5,
             });
-          });
+            hlsInstance.loadSource(streamUrl);
+            hlsInstance.attachMedia(audio);
 
-          hlsInstance.on(Hls.Events.FRAG_PARSING_METADATA, (_evt, data) => {
-            if (sessionId !== playSessionId) return;
-            for (const sample of data.samples || []) {
-              const title = extractId3Text(sample.data);
-              if (title && onHlsMetadata) onHlsMetadata(title);
-            }
-          });
+            hlsInstance.on(Hls.Events.MANIFEST_PARSED, () => {
+              if (sessionId !== playSessionId) return;
+              audio.play().catch((err) => {
+                if (sessionId !== playSessionId || isInterruptedPlayError(err)) return;
+                handleStreamFailure(err?.message || 'Unable to play HLS stream.', sessionId);
+              });
+            });
 
-          let networkRecovered = false;
-          let mediaRecovered = false;
+            hlsInstance.on(Hls.Events.FRAG_PARSING_METADATA, (_evt, data) => {
+              if (sessionId !== playSessionId) return;
+              for (const sample of data.samples || []) {
+                const title = extractId3Text(sample.data);
+                if (title && onHlsMetadata) onHlsMetadata(title);
+              }
+            });
 
-          hlsInstance.on(Hls.Events.ERROR, (_evt, data) => {
-            if (sessionId !== playSessionId) return;
-            if (data.fatal) {
-              if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !networkRecovered && hlsInstance) {
-                networkRecovered = true;
+            hlsInstance.on(Hls.Events.ERROR, (_evt, data) => {
+              if (sessionId !== playSessionId) return;
+              if (!data.fatal) {
+                nonFatalHlsErrors += 1;
+                return;
+              }
+              if (data.type === Hls.ErrorTypes.NETWORK_ERROR && !hlsNetworkRecovered && hlsInstance) {
+                hlsNetworkRecovered = true;
                 try {
+                  armStallWatchdog(sessionId);
                   hlsInstance.startLoad();
                   return;
                 } catch {
                   // fall through to handleStreamFailure
                 }
-              } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !mediaRecovered && hlsInstance) {
-                mediaRecovered = true;
-                try {
-                  hlsInstance.recoverMediaError();
-                  return;
-                } catch {
-                  // fall through to handleStreamFailure
+              } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR && hlsInstance) {
+                hlsMediaErrorCount += 1;
+                if (!hlsMediaRecovered) {
+                  hlsMediaRecovered = true;
+                  try {
+                    armStallWatchdog(sessionId);
+                    hlsInstance.recoverMediaError();
+                    return;
+                  } catch {
+                    // fall through to handleStreamFailure
+                  }
+                } else if (hlsMediaErrorCount === 2) {
+                  try {
+                    armStallWatchdog(sessionId);
+                    hlsInstance.swapAudioCodec();
+                    hlsInstance.recoverMediaError();
+                    return;
+                  } catch {
+                    // fall through to handleStreamFailure
+                  }
                 }
               }
               handleStreamFailure(`HLS error: ${data.details}`, sessionId);
-            }
-          });
+            });
+          } else if (audio.canPlayType('application/vnd.apple.mpegurl')) {
+            audio.src = streamUrl;
+            await audio.play();
+          } else {
+            throw new Error('HLS is not supported in this browser.');
+          }
         }
       } else {
         audio.src = streamUrl;
@@ -366,11 +522,27 @@ export function createAudioPlayer({
 
   // Native audio lifecycle listeners
   audio.addEventListener('playing', () => {
-    if (!currentStation || status === 'paused' || status === 'idle' || !audio.getAttribute('src')) return;
-    clearTimers();
-    reconnectAttempts = 0;
+    if (tearingDown || !currentStation || status === 'paused' || status === 'idle' || !audio.getAttribute('src')) return;
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (stallTimer) {
+      clearTimeout(stallTimer);
+      stallTimer = null;
+    }
+    if (connectStartedAt !== null) {
+      ttfaMs = Math.max(0, Date.now() - connectStartedAt);
+      connectStartedAt = null;
+    }
+    if (pendingReconnectSuccess) {
+      reconnectSuccessCount += 1;
+      pendingReconnectSuccess = false;
+    }
     errorDetail = '';
     status = 'playing';
+    startProgressWatchdog(playSessionId);
+    startHealthyPlayTimer(playSessionId);
     startStatsTicker();
     if ('mediaSession' in navigator) {
       navigator.mediaSession.playbackState = 'playing';
@@ -379,9 +551,11 @@ export function createAudioPlayer({
   });
 
   audio.addEventListener('pause', () => {
+    if (tearingDown) return;
     if (status === 'playing' || status === 'buffering' || status === 'connecting') {
       clearTimers();
       stopStatsTicker();
+      pendingReconnectSuccess = false;
       status = currentStation ? 'paused' : 'idle';
       if ('mediaSession' in navigator) {
         navigator.mediaSession.playbackState = 'paused';
@@ -391,29 +565,41 @@ export function createAudioPlayer({
   });
 
   audio.addEventListener('ended', () => {
+    if (tearingDown || reconnectTimer) return;
     if (currentStation && status === 'playing') {
       handleStreamFailure('Stream ended unexpectedly.', playSessionId);
     }
   });
 
   audio.addEventListener('waiting', () => {
-    if (status === 'playing' || status === 'connecting') {
+    if (tearingDown) return;
+    if (status === 'playing') {
+      rebufferCount += 1;
       status = 'buffering';
+      stopHealthyPlayTimer();
+      stopProgressWatchdog();
       armStallWatchdog(playSessionId);
       emit();
+    } else if (status === 'connecting' && !stallTimer) {
+      armStallWatchdog(playSessionId);
     }
   });
 
   audio.addEventListener('stalled', () => {
+    if (tearingDown) return;
     if (status === 'playing') {
+      rebufferCount += 1;
       status = 'buffering';
+      stopHealthyPlayTimer();
+      stopProgressWatchdog();
       armStallWatchdog(playSessionId);
       emit();
     }
   });
 
   audio.addEventListener('error', () => {
-    // Ignore errors fired while idle/paused or when src was intentionally cleared
+    // Ignore errors fired while tearing down, waiting for retry, idle/paused, or when src was cleared
+    if (tearingDown || reconnectTimer) return;
     if (!audio.getAttribute('src') || status === 'paused' || status === 'idle') return;
     handleStreamFailure('Audio decode or network error.', playSessionId);
   });
@@ -436,19 +622,41 @@ export function createAudioPlayer({
   function pause() {
     playSessionId += 1;
     clearTimers();
-    destroyHls();
     stopStatsTicker();
     stopSleepFade({ restoreVolume: true });
     cancelSquelchFade({ restoreVolume: true });
+    pendingReconnectSuccess = false;
+    lastProgressAt = null;
+    lastCurrentTime = 0;
     status = currentStation ? 'paused' : 'idle';
     errorDetail = '';
-    audio.pause();
-    audio.removeAttribute('src');
-    audio.load();
+    teardownMedia();
     if ('mediaSession' in navigator) {
       navigator.mediaSession.playbackState = 'paused';
     }
     emit();
+  }
+
+  function checkAndRecover() {
+    if (!currentStation) return false;
+    if (reconnectTimer) return false;
+    if (status === 'dead-air' || status === 'buffering' || status === 'connecting') {
+      startStream(currentStation, { forceProxy: useProxy, isRetry: status !== 'dead-air' });
+      return true;
+    }
+    if (status === 'playing') {
+      const cur = Number.isFinite(audio.currentTime) ? audio.currentTime : 0;
+      if (cur !== lastCurrentTime) {
+        lastCurrentTime = cur;
+        lastProgressAt = Date.now();
+        return false;
+      }
+      if (lastProgressAt && Date.now() - lastProgressAt > 8_000) {
+        handleStreamFailure('Stream stalled (recovery check).', playSessionId);
+        return true;
+      }
+    }
+    return false;
   }
 
   function togglePlay() {
@@ -730,6 +938,7 @@ export function createAudioPlayer({
     retry() {
       if (currentStation) startStream(currentStation);
     },
+    checkAndRecover,
     setVolume,
     toggleMute,
     squelchFadeOut,
@@ -748,6 +957,8 @@ export function createAudioPlayer({
         volume: audio.volume,
         muted: audio.muted,
         usingProxy: useProxy,
+        reconnectAttempts,
+        health: getHealthSnapshot(),
         sleepEndsAt,
         sleepMinutes,
         sleepFading,

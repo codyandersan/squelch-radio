@@ -6,6 +6,7 @@
 import { ICONS } from './icons.js';
 import { upgradeThumbnailUrl } from '../api/artwork.js';
 import { getAiCacheCount } from '../api/aiClassifier.js';
+import { getDiagSummary } from '../utils/diagnostics.js';
 import { formatDisplayStationName, getStationInitials, toDisplayCase } from '../utils/textClean.js';
 import { computeWeeklyReceipt, renderPressingReceiptCard } from './pressingReceipt.js';
 
@@ -97,10 +98,9 @@ export function renderLibraryView(state) {
           <div class="library-io-strip" role="group" aria-label="Import and export saved stations">
             <button class="btn-outline" data-action="export-favs" title="Export saved stations as JSON" aria-label="Export saved stations as JSON">${ICONS.download}<span>JSON</span></button>
             <button class="btn-outline" data-action="export-m3u" title="Download M3U playlist for VLC or mpv" aria-label="Download M3U playlist">${ICONS.download}<span>M3U</span></button>
-            <label class="btn-outline file-upload-btn" title="Import stations from JSON, M3U, or PLS" aria-label="Import playlist file">
+            <button type="button" class="btn-outline" data-action="trigger-import-favs" title="Import stations from JSON, M3U, or PLS" aria-label="Import playlist file">
               ${ICONS.upload}<span>Import</span>
-              <input type="file" accept="application/json,.json,.m3u,.m3u8,.pls" data-action="import-favs" hidden />
-            </label>
+            </button>
           </div>
         </div>
       </details>
@@ -203,6 +203,7 @@ export function renderSettingsView(state) {
   const { dataSaver, player, aiEnabled, aiProvider, aiStatus } = state;
   const sleepActive = Boolean(player.sleepEndsAt);
   const cacheCount = getAiCacheCount();
+  const diag = getDiagSummary();
 
   const cfReady = Boolean(aiStatus?.reachable && aiStatus?.cloudflare?.configured);
   const geminiReady = Boolean(aiStatus?.reachable && aiStatus?.gemini?.configured);
@@ -268,6 +269,21 @@ export function renderSettingsView(state) {
             <div class="settings-row">
               <button class="btn-outline" data-action="refresh-ai-status">Check APIs</button>
               <button class="btn-outline" data-action="clear-ai-cache" ${cacheCount === 0 ? 'disabled' : ''}>Clear cache (${cacheCount})</button>
+            </div>
+
+            <div class="api-status-list" aria-label="Local diagnostics summary">
+              <div class="api-status-row">
+                <div>
+                  <strong>Local diagnostics</strong>
+                  <span class="api-model-name">${escapeHtml(`${diag.total} events · ${diag.overrideCount} overrides · ${diag.deadAirCount} dead-air${diag.lastTtfaMs != null ? ` · TTFA ${Math.round(diag.lastTtfaMs)} ms` : ''}`)}</span>
+                </div>
+                <span class="status-pill">${escapeHtml(`${diag.total}/300`)}</span>
+              </div>
+            </div>
+
+            <div class="settings-row">
+              <button class="btn-outline" data-action="export-diag">Export</button>
+              <button class="btn-outline" data-action="clear-diag" ${diag.total === 0 ? 'disabled' : ''}>Clear</button>
             </div>
           </div>
         </details>

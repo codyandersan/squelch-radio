@@ -9,6 +9,7 @@
  */
 
 import { DEFAULT_CF_MODEL, DEFAULT_GEMINI_MODEL, getAiStatus } from './aiClassify.js';
+import { extractStructuredIcy } from '../../src/utils/textClean.js';
 
 const UA = 'SquelchRadio/1.0 (https://github.com/codyandersan)';
 const DEFAULT_ACCENT = '#46ABA0';
@@ -113,66 +114,30 @@ function truncateText(str, maxLen) {
   return `${chars.slice(0, Math.max(1, maxLen - 1)).join('').trimEnd()}…`;
 }
 
-function decodeBasicEntities(str) {
-  return String(str || '')
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
-      const code = parseInt(hex, 16);
-      return Number.isFinite(code) && code <= 0x10ffff ? String.fromCodePoint(code) : _;
-    })
-    .replace(/&#(\d+);/g, (_, dec) => {
-      const code = parseInt(dec, 10);
-      return Number.isFinite(code) && code <= 0x10ffff ? String.fromCodePoint(code) : _;
-    })
-    .replace(/&amp;/gi, '&')
-    .replace(/&quot;/gi, '"')
-    .replace(/&apos;|&#39;|&rsquo;|&lsquo;/gi, "'")
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&nbsp;/gi, ' ');
-}
-
 /**
- * Self-contained cleaner/splitter for public SVG badge & OG endpoints.
- * Prevents raw iHeart key="value" attributes, spot-block markers, or bare URLs
- * from leaking onto embeddable badges and social cards.
+ * Cleaner/splitter for public SVG badge & OG endpoints.
+ * Reuses extractStructuredIcy from src/utils/textClean.js so iHeart/Triton
+ * key="value" parsing stays aligned across frontend and worker.
  */
 export function parseEdgeBroadcastTitle(rawTitle) {
-  let text = String(rawTitle || '')
-    .replace(/[\u02D7\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, '-')
-    .replace(/[\u0000-\u001F\u007F]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
+  const structured = extractStructuredIcy(rawTitle);
+  const text = structured.text;
   if (!text) return { trackArtist: '', trackTitle: '', displayText: '' };
 
-  const hasStructuredKeys =
-    /\b(?:text|title|artist|song_spot|MediaBaseId|amgArtworkURL|amgTrackId|amgArtistId|spotInstanceId|itunesTrackId|cartcutId|length)="[^"]*"/i.test(
-      text,
-    );
+  if (structured.isStructured) {
+    const hasNonZeroLength = Boolean(structured.length && structured.length !== '00:00:00');
+    const sepIdx = text.indexOf(' - ');
+    const extractedArtist = sepIdx > 0 && sepIdx < text.length - 3 ? text.slice(0, sepIdx).trim() : '';
+    const extractedTitle = sepIdx > 0 && sepIdx < text.length - 3 ? text.slice(sepIdx + 3).trim() : text;
+    const hasRealArtistTitle = extractedArtist.length >= 2 && extractedTitle.length >= 2;
 
-  if (hasStructuredKeys) {
-    const titleAttr = text.match(/(?:^|[,\s;-])(?:title|text)="([^"]+)"/i);
-    const artistAttr = text.match(/(?:^|[,\s;-])artist="([^"]+)"/i);
-    const prefixArtist = text.match(/^([^"=]+?)\s*-\s*(?:text|title)="/i);
-    const spotMatch = text.match(/song_spot="([A-Z])"/i);
-    const lenMatch = text.match(/\blength="(\d{2}:\d{2}:\d{2})"/i);
-
-    const extractedTitle = titleAttr ? decodeBasicEntities(titleAttr[1]).trim() : '';
-    const rawArtist = decodeBasicEntities(
-      artistAttr ? artistAttr[1] : prefixArtist ? prefixArtist[1] : '',
-    ).trim();
-    const extractedArtist = rawArtist && !/^-+$/.test(rawArtist) ? rawArtist : '';
-
-    const spot = spotMatch ? spotMatch[1].toUpperCase() : '';
-    const len = lenMatch ? lenMatch[1] : '';
-    const hasNonZeroLength = Boolean(len && len !== '00:00:00');
     const isRealLengthFeature =
-      spot === 'F' && extractedArtist.length >= 2 && extractedTitle.length >= 2 && hasNonZeroLength;
+      structured.songSpot === 'F' && hasRealArtistTitle && hasNonZeroLength;
     const isSpotBlock =
-      /\bspot\s+block\b/i.test(extractedTitle) ||
-      (len === '00:00:00' && spot !== 'M' && !(extractedArtist && extractedTitle)) ||
-      spot === 'T' ||
-      (spot === 'F' && !isRealLengthFeature);
+      /\bspot\s+block\b/i.test(text) ||
+      (structured.length === '00:00:00' && structured.songSpot !== 'M' && !hasRealArtistTitle) ||
+      structured.songSpot === 'T' ||
+      (structured.songSpot === 'F' && !isRealLengthFeature);
 
     if (isSpotBlock) {
       return { trackArtist: '', trackTitle: '', displayText: '' };
@@ -191,27 +156,25 @@ export function parseEdgeBroadcastTitle(rawTitle) {
     return { trackArtist: '', trackTitle: '', displayText: '' };
   }
 
-  text = decodeBasicEntities(text).replace(/\s+/g, ' ').trim();
-
   // Strip noisy trailing broadcast tags like [NG LQ]
-  text = text
+  const cleaned = text
     .replace(/\s*\[(?:ng\s*lq|lq|hd|hq|live stream|stream|mp3|aac|clean|explicit|no intro|\d+\s*kbps)\]\s*/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
   if (
-    /\bspot\s+block\b/i.test(text) ||
-    /^https?:\/\//i.test(text) ||
-    /^www\./i.test(text) ||
-    /^[a-z0-9-]+\.(com|org|net|fm|io|co|uk|de|fr)\b/i.test(text)
+    /\bspot\s+block\b/i.test(cleaned) ||
+    /^https?:\/\//i.test(cleaned) ||
+    /^www\./i.test(cleaned) ||
+    /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(com|org|net|fm|io|co|uk|de|fr|radio|tv|stream|live|info|au|ca|in|jp)\b/i.test(cleaned)
   ) {
     return { trackArtist: '', trackTitle: '', displayText: '' };
   }
 
-  const idx = text.indexOf(' - ');
-  if (idx > 0 && idx < text.length - 3) {
-    const trackArtist = text.slice(0, idx).trim();
-    const trackTitle = text.slice(idx + 3).trim();
+  const idx = cleaned.indexOf(' - ');
+  if (idx > 0 && idx < cleaned.length - 3) {
+    const trackArtist = cleaned.slice(0, idx).trim();
+    const trackTitle = cleaned.slice(idx + 3).trim();
     return {
       trackArtist,
       trackTitle,
@@ -219,7 +182,7 @@ export function parseEdgeBroadcastTitle(rawTitle) {
     };
   }
 
-  return { trackArtist: '', trackTitle: text, displayText: text };
+  return { trackArtist: '', trackTitle: cleaned, displayText: cleaned };
 }
 
 function extractJsonObject(rawText) {

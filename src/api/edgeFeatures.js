@@ -183,6 +183,9 @@ function formatPreviewLabel(classified) {
   if (classified.kind === 'show') {
     return String(classified.title || '').trim();
   }
+  if (classified.kind === 'talk') {
+    return String(classified.title || '').trim() || 'Live talk';
+  }
   if (classified.kind === 'ad') {
     return 'Ad break';
   }
@@ -193,7 +196,12 @@ function formatPreviewLabel(classified) {
  * Lazy live-preview prober for visible station cards.
  * Strict max concurrency of 2, capped at 6 non-HLS stations per call, 90s per-station cooldown.
  */
-export function createLivePreviewProber({ getWorkerUrl, isDataSaver, onTrack } = {}) {
+export function createLivePreviewProber({
+  getWorkerUrl,
+  isDataSaver,
+  getStationOverride = () => 'auto',
+  onTrack,
+} = {}) {
   const lastProbedAt = new Map();
   const activeControllers = new Set();
   let runToken = 0;
@@ -255,11 +263,16 @@ export function createLivePreviewProber({ getWorkerUrl, isDataSaver, onTrack } =
           const data = await res.json();
           if (currentRun !== runToken || !data || !data.supported || !data.rawTitle) continue;
 
+          const override =
+            typeof getStationOverride === 'function'
+              ? getStationOverride(station.stationuuid) || 'auto'
+              : 'auto';
           const classified = classifyBroadcast({
             raw: data.rawTitle,
             stationName: station.name || '',
             icyName: data.stationHeaders?.icyName || '',
             stationTags: station.tags || [],
+            override,
           });
           const label = formatPreviewLabel(classified);
           if (label && typeof onTrack === 'function') {

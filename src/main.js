@@ -6,6 +6,7 @@ import './styles/main.css';
 import { CONFIG } from './config.js';
 import { readStorage, writeStorage } from './utils/storage.js';
 import { formatDisplayStationName, looksLikeUnhandledMetadata } from './utils/textClean.js';
+import { recordDiagEvent, exportDiagSnapshot, clearDiagEvents } from './utils/diagnostics.js';
 import {
   searchStations,
   getStationByUuid,
@@ -63,6 +64,7 @@ window.__signalSwapPosterMonogram = (img) => {
 };
 
 let lastAutoHopAt = 0;
+let squelchMutedAt = 0;
 let vibeRequestToken = 0;
 
 function isValidHttpUrl(raw) {
@@ -401,6 +403,7 @@ state.listenbrainzQueueCount = scrobbler.getQueueLength();
 const livePreviewProber = createLivePreviewProber({
   getWorkerUrl: () => state.workerUrl,
   isDataSaver: () => state.dataSaver,
+  getStationOverride: (uuid) => state.stationOverrides[uuid] || 'auto',
   onTrack: (uuid, info) => {
     const label = typeof info === 'string' ? info : info?.label || '';
     if (!label) return;
@@ -434,14 +437,28 @@ const nowPlayingCtrl = createNowPlayingController({
       resetLyricsState({ close: true });
     }
 
-    // True Squelch: auto-mute or auto-hop on deterministic or high-confidence ad breaks
+    // True Squelch: auto-mute or auto-hop only on manual override, deterministic markers, or high-confidence ad breaks
     const isConfidentAd =
-      meta.kind === 'ad' && (meta.confidence == null || meta.confidence >= 0.75);
+      meta.kind === 'ad' &&
+      (meta.override === 'ad' ||
+        meta.reason === 'spot-block-marker' ||
+        meta.reason === 'structured-spot:F' ||
+        (typeof meta.confidence === 'number' && meta.confidence >= 0.75));
+    const isMetaLost = meta.kind === 'no-meta' || meta.kind === 'worker-unreachable';
     if (isConfidentAd) {
       if (state.squelchMode === 'mute') {
         if (!state.squelchMutedByApp && !state.player.muted) {
           player.squelchFadeOut(1800);
           state.squelchMutedByApp = true;
+          squelchMutedAt = Date.now();
+          recordDiagEvent('squelch_action', {
+            action: 'mute',
+            uuid: meta.stationuuid || state.player.station?.stationuuid || '',
+            station: state.player.station?.name || '',
+            reason: meta.reason || '',
+            confidence: typeof meta.confidence === 'number' ? meta.confidence : null,
+            override: meta.override || 'auto',
+          });
           showToast('Squelched ad break (fading out).');
         }
       } else if (state.squelchMode === 'hop' && meta.override !== 'ad') {
@@ -449,14 +466,36 @@ const nowPlayingCtrl = createNowPlayingController({
         const now = Date.now();
         if (list.length > 1 && now - lastAutoHopAt >= 5000) {
           lastAutoHopAt = now;
+          recordDiagEvent('squelch_action', {
+            action: 'hop',
+            uuid: meta.stationuuid || state.player.station?.stationuuid || '',
+            station: state.player.station?.name || '',
+            reason: meta.reason || '',
+            confidence: typeof meta.confidence === 'number' ? meta.confidence : null,
+            override: meta.override || 'auto',
+          });
           showToast('Hopped past ad break.');
           stepStation(1);
           return;
         }
       }
-    } else if (meta.kind !== 'no-meta' && meta.kind !== 'ad' && state.squelchMutedByApp) {
+    } else if (isMetaLost && state.squelchMutedByApp) {
+      if (squelchMutedAt > 0 && Date.now() - squelchMutedAt > 30_000) {
+        player.squelchFadeIn(1200);
+        state.squelchMutedByApp = false;
+        squelchMutedAt = 0;
+        recordDiagEvent('squelch_action', {
+          action: 'unmute-watchdog',
+          uuid: meta.stationuuid || state.player.station?.stationuuid || '',
+          station: state.player.station?.name || '',
+          reason: meta.kind,
+        });
+        showToast('Squelch unmuted (metadata lost).');
+      }
+    } else if (!isMetaLost && meta.kind !== 'ad' && state.squelchMutedByApp) {
       player.squelchFadeIn(1200);
       state.squelchMutedByApp = false;
+      squelchMutedAt = 0;
       showToast('Music back — fading in.');
     }
 
@@ -616,6 +655,7 @@ const player = createAudioPlayer({
       nowPlayingCtrl.start(pState.station);
     } else if (pState.status === 'paused' || pState.status === 'idle' || pState.status === 'dead-air') {
       state.squelchMutedByApp = false;
+      squelchMutedAt = 0;
       nowPlayingCtrl.stop();
     }
 
@@ -643,6 +683,7 @@ function playStation(station) {
   if (state.squelchMutedByApp) {
     player.cancelSquelchFade({ restoreVolume: true });
     state.squelchMutedByApp = false;
+    squelchMutedAt = 0;
   }
   pushRecent(station);
   pingStationClick(targetUuid);
@@ -888,6 +929,7 @@ appEl.addEventListener('click', async (e) => {
       break;
     case 'toggle-mute':
       state.squelchMutedByApp = false;
+      squelchMutedAt = 0;
       player.toggleMute();
       break;
     case 'toggle-fav': {
@@ -1061,6 +1103,17 @@ appEl.addEventListener('click', async (e) => {
       const s = state.player.station;
       if (!s) return;
       const mode = btn.dataset.override || 'auto';
+      const fromOverride = state.stationOverrides[s.stationuuid] || 'auto';
+      recordDiagEvent('override_change', {
+        uuid: s.stationuuid,
+        station: s.name || '',
+        fromOverride,
+        toOverride: mode,
+        predictedKind: state.nowPlaying?.kind || '',
+        predictedReason: state.nowPlaying?.reason || '',
+        predictedConf: typeof state.nowPlaying?.confidence === 'number' ? state.nowPlaying.confidence : null,
+        raw: state.nowPlaying?.raw || '',
+      });
       if (mode === 'auto') {
         delete state.stationOverrides[s.stationuuid];
       } else {
@@ -1074,14 +1127,28 @@ appEl.addEventListener('click', async (e) => {
       break;
     }
     case 'copy-flag-report': {
+      const np = state.nowPlaying;
       const report = {
         station: state.player.station?.name || '',
         uuid: state.player.station?.stationuuid || '',
         tags: state.player.station?.tags || [],
-        raw: state.nowPlaying?.raw || '',
-        kind: state.nowPlaying?.kind || '',
-        reason: state.nowPlaying?.reason || '',
+        raw: np?.raw || '',
+        kind: np?.kind || '',
+        reason: np?.reason || '',
+        artist: np?.artist || '',
+        title: np?.title || '',
+        override: np?.override || (state.player.station ? (state.stationOverrides[state.player.station.stationuuid] || 'auto') : 'auto'),
+        confidence: typeof np?.confidence === 'number' ? np.confidence : null,
+        probabilities: np?.probabilities || null,
+        artworkStatus: np?.artworkStatus || 'none',
+        artworkSource: np?.artworkSource || '',
+        stationHeaders: np?.stationHeaders || null,
+        songSpot: np?.songSpot ?? null,
+        aiEnabled: Boolean(state.aiEnabled),
+        aiProvider: state.aiProvider || 'auto',
+        ts: new Date().toISOString(),
       };
+      recordDiagEvent('flag_report', report);
       try {
         await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
         showToast('Report copied.');
@@ -1222,6 +1289,7 @@ appEl.addEventListener('click', async (e) => {
       if (mode !== 'mute' && state.squelchMutedByApp) {
         player.cancelSquelchFade({ restoreVolume: true });
         state.squelchMutedByApp = false;
+        squelchMutedAt = 0;
       }
       showToast(`Squelch mode: ${mode}.`);
       render();
@@ -1321,6 +1389,9 @@ appEl.addEventListener('click', async (e) => {
     case 'set-tab': {
       const nextTab = btn.dataset.tab;
       if (state.activeTab === nextTab) break;
+      if (state.activeTab === 'browse' && nextTab !== 'browse') {
+        livePreviewProber.cancel();
+      }
       state.activeTab = nextTab;
       if (nextTab !== 'library') state.editingSaved = false;
       syncBrowserHistory({ push: true });
@@ -1375,6 +1446,29 @@ appEl.addEventListener('click', async (e) => {
       showToast('AI cache cleared.');
       render();
       break;
+    case 'export-diag': {
+      const snapshot = exportDiagSnapshot({
+        theme: state.theme,
+        squelchMode: state.squelchMode,
+        aiEnabled: state.aiEnabled,
+        aiProvider: state.aiProvider,
+        dataSaver: state.dataSaver,
+      });
+      const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `squelch-diagnostics-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      showToast('Diagnostics exported.');
+      break;
+    }
+    case 'clear-diag':
+      clearDiagEvents();
+      showToast('Diagnostics cleared.');
+      render();
+      break;
     case 'set-sleep': {
       const mins = Number(btn.dataset.mins);
       player.setSleepTimer(mins);
@@ -1395,6 +1489,11 @@ appEl.addEventListener('click', async (e) => {
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
       showToast('Saved stations exported.');
+      break;
+    }
+    case 'trigger-import-favs': {
+      importFileInput.value = '';
+      importFileInput.click();
       break;
     }
     case 'clear-recent':
@@ -1571,6 +1670,79 @@ appEl.addEventListener('submit', async (e) => {
   }
 });
 
+// Persistent hidden file input mounted outside #app so visibilitychange/render()
+// while the mobile OS file picker is open never detaches it before 'change' fires.
+const importFileInput = document.createElement('input');
+importFileInput.type = 'file';
+importFileInput.accept = '.json,.m3u,.m3u8,.pls,application/json,text/plain';
+importFileInput.hidden = true;
+document.body.appendChild(importFileInput);
+
+async function handleImportFavsFile(file) {
+  if (!file) return;
+  try {
+    const text = (await file.text()).replace(/^\uFEFF/, '');
+    const lowerName = (file.name || '').toLowerCase();
+    let valid = [];
+    if (/\.(m3u8?|pls)$/i.test(lowerName) || /^\s*(#EXTM3U|\[playlist\]|File1=)/im.test(text)) {
+      valid = parsePlaylistText(text);
+      if (!valid.length) throw new Error('No valid streams found in playlist.');
+    } else {
+      const parsed = JSON.parse(text);
+      const list = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.stations)
+          ? parsed.stations
+          : Array.isArray(parsed?.favourites)
+            ? parsed.favourites
+            : parsed && typeof parsed === 'object'
+              ? [parsed]
+              : null;
+      if (!list) throw new Error('Expected a JSON array of stations.');
+      for (const s of list) {
+        if (!s || typeof s !== 'object') continue;
+        const streamUrl = isValidHttpUrl(s.url_resolved)
+          ? String(s.url_resolved).trim()
+          : isValidHttpUrl(s.url)
+            ? String(s.url).trim()
+            : '';
+        if (!streamUrl) continue;
+        if (typeof s.stationuuid === 'string' && s.stationuuid.trim()) {
+          valid.push({ ...s, url_resolved: streamUrl });
+        } else {
+          const normalized = parseCustomStreamUrl(streamUrl, s.name || '');
+          if (normalized) valid.push(normalized);
+        }
+      }
+      if (!valid.length) throw new Error('No valid stations found in JSON.');
+    }
+    const merged = [...state.favourites];
+    let added = 0;
+    for (const s of valid) {
+      if (!merged.some((m) => m.stationuuid === s.stationuuid)) {
+        merged.push(s);
+        added += 1;
+      }
+    }
+    state.favourites = merged;
+    writeStorage('signal_favs_v1', merged);
+    showToast(
+      added > 0
+        ? `Imported ${added} new ${added === 1 ? 'station' : 'stations'}.`
+        : `All ${valid.length} stations already saved.`,
+    );
+    render();
+  } catch (err) {
+    showToast(err instanceof SyntaxError ? 'Invalid JSON file.' : err?.message || 'Invalid playlist or JSON file.');
+  } finally {
+    importFileInput.value = '';
+  }
+}
+
+importFileInput.addEventListener('change', () => {
+  handleImportFavsFile(importFileInput.files?.[0]);
+});
+
 appEl.addEventListener('change', async (e) => {
   const el = e.target;
 
@@ -1579,45 +1751,6 @@ appEl.addEventListener('change', async (e) => {
     state.filters.open = true;
     loadStations();
     return;
-  }
-
-  if (el.dataset.action === 'import-favs' && el.files?.[0]) {
-    try {
-      const file = el.files[0];
-      const text = (await file.text()).replace(/^\uFEFF/, '');
-      const lowerName = (file.name || '').toLowerCase();
-      let valid = [];
-      if (/\.(m3u8?|pls)$/i.test(lowerName) || /^\s*(#EXTM3U|\[playlist\]|File1=)/im.test(text)) {
-        valid = parsePlaylistText(text);
-        if (!valid.length) throw new Error('No valid streams found in playlist.');
-      } else {
-        const parsed = JSON.parse(text);
-        if (!Array.isArray(parsed)) throw new Error('Expected a JSON array of stations.');
-        valid = parsed.filter(
-          (s) => s && typeof s.stationuuid === 'string' && s.stationuuid && isValidHttpUrl(s.url_resolved),
-        );
-      }
-      const merged = [...state.favourites];
-      let added = 0;
-      for (const s of valid) {
-        if (!merged.some((m) => m.stationuuid === s.stationuuid)) {
-          merged.push(s);
-          added += 1;
-        }
-      }
-      state.favourites = merged;
-      writeStorage('signal_favs_v1', merged);
-      showToast(
-        added > 0
-          ? `Imported ${added} new ${added === 1 ? 'station' : 'stations'}.`
-          : `All ${valid.length} stations already saved.`,
-      );
-      render();
-    } catch {
-      showToast('Invalid playlist or JSON file.');
-    } finally {
-      el.value = '';
-    }
   }
 });
 
@@ -1712,6 +1845,7 @@ window.addEventListener('keydown', (e) => {
     player.togglePlay();
   } else if (e.key === 'm' || e.key === 'M') {
     state.squelchMutedByApp = false;
+    squelchMutedAt = 0;
     player.toggleMute();
   } else if (e.key === '[') {
     stepStation(-1);
@@ -1751,8 +1885,11 @@ window.addEventListener('online', () => {
   state.offline = false;
   showToast('Back online.');
   scrobbler.flushQueue();
+  player.checkAndRecover?.();
   if (state.player.status === 'dead-air' && state.player.station) {
     player.retry();
+  } else if (state.player.status === 'playing') {
+    nowPlayingCtrl.resumeIfUnreachable?.();
   }
   render();
 });
@@ -1763,9 +1900,16 @@ window.addEventListener('offline', () => {
 
 // Visibility / wake catch-up
 function handleResumeVisible() {
-  if (document.hidden) return;
+  if (document.hidden) {
+    livePreviewProber.cancel();
+    return;
+  }
   player.checkSleepTimer();
   player.syncStats();
+  player.checkAndRecover?.();
+  if (state.player.status === 'playing') {
+    nowPlayingCtrl.resumeIfUnreachable?.();
+  }
   state.stats = readStorage('signal_stats_v1', {});
   render();
 }
